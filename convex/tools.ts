@@ -50,7 +50,7 @@ function validateToolInput(input: ToolInput): ToolInput {
 }
 
 /** Approved, un-returned loans of a tool (uses the by_tool_status index). */
-async function activeLoans(ctx: QueryCtx, toolId: Id<"tools">) {
+export async function activeLoans(ctx: QueryCtx, toolId: Id<"tools">) {
   return await ctx.db
     .query("borrowRequests")
     .withIndex("by_tool_status", (q) => q.eq("toolId", toolId).eq("status", "approved"))
