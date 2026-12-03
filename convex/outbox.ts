@@ -11,6 +11,8 @@ import { SIGNATURE_HEADER, TIMESTAMP_HEADER, sign } from "./lib/signing";
 export const RETRY_DELAYS_MS = [10_000, 30_000, 120_000, 600_000];
 /** Total HTTP attempts before a row is marked failed. */
 export const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
+/** A pending row this far past nextAttemptAt is considered stranded. */
+const STRANDED_AFTER_MS = 120_000;
 const FETCH_TIMEOUT_MS = 10_000;
 const ERROR_MAX = 200;
 
@@ -27,7 +29,7 @@ export async function enqueue(
     nextAttemptAt: Date.now(),
     requestId: payload.requestId as Id<"borrowRequests">,
   });
-  await ctx.scheduler.runAfter(0, internal.outbox.deliver, { outboxId });
+  await ctx.scheduler.runAfter(0, internal.outbox.deliver, { outboxId, attempt: 0 });
   return outboxId;
 }
 
@@ -61,35 +63,79 @@ export const get = internalQuery({
 });
 
 /**
- * Records one HTTP attempt. Only pending rows are touched, so a duplicate run
- * cannot resurrect or double-count a finished row.
+ * Records a failed attempt on a pending row: marks it failed after MAX_ATTEMPTS,
+ * otherwise bumps `attempts`, sets nextAttemptAt and schedules the retry in the
+ * same transaction, so a recorded failure can never lose its retry.
+ */
+async function recordFailure(
+  ctx: MutationCtx,
+  row: Doc<"outbox">,
+  error: string,
+): Promise<{ retryInMs: number | null }> {
+  const attempts = row.attempts + 1;
+  const lastError = error.slice(0, ERROR_MAX);
+  if (attempts >= MAX_ATTEMPTS) {
+    await ctx.db.patch(row._id, { status: "failed", attempts, lastError, failedAt: Date.now() });
+    return { retryInMs: null };
+  }
+  const retryInMs = RETRY_DELAYS_MS[attempts - 1];
+  await ctx.db.patch(row._id, { attempts, lastError, nextAttemptAt: Date.now() + retryInMs });
+  await ctx.scheduler.runAfter(retryInMs, internal.outbox.deliver, {
+    outboxId: row._id,
+    attempt: attempts,
+  });
+  return { retryInMs };
+}
+
+/**
+ * Records one HTTP attempt. `attempt` is the attempt number the caller was
+ * scheduled for; a stale run (row already moved on, or no longer pending) is
+ * ignored so it can neither double-count nor start a second retry chain.
  */
 export const markAttempt = internalMutation({
-  args: { outboxId: v.id("outbox"), ok: v.boolean(), error: v.optional(v.string()) },
-  handler: async (ctx, { outboxId, ok, error }): Promise<{ retryInMs: number | null }> => {
+  args: {
+    outboxId: v.id("outbox"),
+    attempt: v.number(),
+    ok: v.boolean(),
+    error: v.optional(v.string()),
+  },
+  handler: async (ctx, { outboxId, attempt, ok, error }): Promise<{ retryInMs: number | null }> => {
     const row = await ctx.db.get(outboxId);
-    if (!row || row.status !== "pending") return { retryInMs: null };
-    const attempts = row.attempts + 1;
+    if (!row || row.status !== "pending" || row.attempts !== attempt) return { retryInMs: null };
     if (ok) {
-      await ctx.db.patch(outboxId, { status: "sent", attempts, lastError: undefined });
+      await ctx.db.patch(outboxId, { status: "sent", attempts: attempt + 1, lastError: undefined });
       return { retryInMs: null };
     }
-    const lastError = (error ?? "Delivery failed").slice(0, ERROR_MAX);
-    if (attempts >= MAX_ATTEMPTS) {
-      await ctx.db.patch(outboxId, { status: "failed", attempts, lastError, failedAt: Date.now() });
-      return { retryInMs: null };
+    return await recordFailure(ctx, row, error ?? "Delivery failed");
+  },
+});
+
+/**
+ * Recovery sweep (cron). Convex runs scheduled actions at most once, so a crashed
+ * `deliver` would strand its row as pending. Rows overdue by STRANDED_AFTER_MS get
+ * the lost attempt counted and a fresh retry scheduled (or end up failed, visible
+ * to admins, if they keep crashing).
+ */
+export const recoverStranded = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - STRANDED_AFTER_MS;
+    const stranded = await ctx.db
+      .query("outbox")
+      .withIndex("by_status", (q) => q.eq("status", "pending").lt("nextAttemptAt", cutoff))
+      .take(100);
+    for (const row of stranded) {
+      await recordFailure(ctx, row, "Delivery attempt was interrupted");
     }
-    const retryInMs = RETRY_DELAYS_MS[attempts - 1];
-    await ctx.db.patch(outboxId, { attempts, lastError, nextAttemptAt: Date.now() + retryInMs });
-    return { retryInMs };
+    return stranded.length;
   },
 });
 
 export const deliver = internalAction({
-  args: { outboxId: v.id("outbox") },
-  handler: async (ctx, { outboxId }) => {
+  args: { outboxId: v.id("outbox"), attempt: v.number() },
+  handler: async (ctx, { outboxId, attempt }) => {
     const row = await ctx.runQuery(internal.outbox.get, { outboxId });
-    if (!row || row.status !== "pending") return; // already handled
+    if (!row || row.status !== "pending" || row.attempts !== attempt) return; // stale or handled
 
     let ok = false;
     let error: string | undefined;
@@ -110,6 +156,8 @@ export const deliver = internalAction({
           },
           body,
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          // A redirect is not a delivery.
+          redirect: "manual",
         });
         ok = res.ok;
         // Status code only: response bodies may echo PII.
@@ -119,13 +167,7 @@ export const deliver = internalAction({
       }
     }
 
-    const { retryInMs } = await ctx.runMutation(internal.outbox.markAttempt, {
-      outboxId,
-      ok,
-      error,
-    });
-    if (retryInMs !== null) {
-      await ctx.scheduler.runAfter(retryInMs, internal.outbox.deliver, { outboxId });
-    }
+    // markAttempt schedules any retry itself, in its own transaction.
+    await ctx.runMutation(internal.outbox.markAttempt, { outboxId, attempt, ok, error });
   },
 });
