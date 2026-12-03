@@ -51,7 +51,10 @@ export const setTrustedLender = mutation({
   },
 });
 
-/** Moderation: remove any tool. Loan history stays and active loans remain returnable. */
+/**
+ * Moderation: remove any tool. Pending requests and approved loans that have not
+ * started are declined (borrowers notified); started loans remain returnable.
+ */
 export const removeTool = mutation({
   args: { toolId: v.id("tools") },
   handler: async (ctx, { toolId }) => {

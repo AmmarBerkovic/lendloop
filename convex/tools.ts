@@ -62,15 +62,22 @@ async function isAvailable(ctx: QueryCtx, toolId: Id<"tools">, today: string) {
   return !loans.some((l) => l.startDate <= today);
 }
 
-/** Soft-deletes a tool and declines its pending requests. Shared with admin.removeTool. */
+/**
+ * Soft-deletes a tool and declines its pending requests and any approved loan that
+ * has not started yet, notifying each borrower. Loans already started stay approved
+ * so the owner can still mark them returned. Shared with admin.removeTool (owner
+ * removal is blocked earlier while any approved loan exists).
+ */
 export async function retireTool(ctx: MutationCtx, toolId: Id<"tools">): Promise<void> {
   const now = Date.now();
+  const today = todayUtc();
   await ctx.db.patch(toolId, { removedAt: now });
   const pending = await ctx.db
     .query("borrowRequests")
     .withIndex("by_tool_status", (q) => q.eq("toolId", toolId).eq("status", "pending"))
     .collect();
-  for (const request of pending) {
+  const upcoming = (await activeLoans(ctx, toolId)).filter((l) => l.startDate > today);
+  for (const request of [...pending, ...upcoming]) {
     await ctx.db.patch(request._id, { status: "declined", decidedAt: now });
     await notifyRequest(ctx, request, "request_declined");
   }

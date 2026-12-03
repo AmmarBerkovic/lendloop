@@ -58,7 +58,7 @@ export function AdminListings() {
                   </Button>
                 }
                 title={`Remove ${t.name}?`}
-                description={`This takes ${t.ownerName}'s listing off the board and declines its pending requests. Loans already approved stay active and can still be marked returned.`}
+                description={`This takes ${t.ownerName}'s listing off the board and declines its pending requests and any approved loan that hasn't started yet (borrowers are notified). Loans already under way stay active and can still be marked returned.`}
                 confirmLabel="Remove listing"
                 pendingLabel="Removing..."
                 onConfirm={() => remove({ toolId: t._id })}

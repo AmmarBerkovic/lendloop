@@ -137,6 +137,31 @@ describe("admin.removeTool", () => {
     expect(req?.status).toBe("declined");
   });
 
+  it("declines approved loans that have not started and notifies the borrower; started loans stay", async () => {
+    const s = await setup();
+    const started = await seedApprovedLoan(s);
+    const upcoming = await s.t.run((ctx) =>
+      ctx.db.insert("borrowRequests", {
+        toolId: s.toolId,
+        borrowerId: s.borrowerId,
+        ownerId: s.ownerId,
+        startDate: addDays(todayUtc(), 5),
+        endDate: addDays(todayUtc(), 6),
+        status: "approved",
+        createdAt: Date.now(),
+      }),
+    );
+    await s.admin.mutation(api.admin.removeTool, { toolId: s.toolId });
+    expect((await s.t.run((ctx) => ctx.db.get(started)))?.status).toBe("approved");
+    const declined = await s.t.run((ctx) => ctx.db.get(upcoming));
+    expect(declined?.status).toBe("declined");
+    expect(declined?.decidedAt).toBeTypeOf("number");
+    const outbox = await s.t.run((ctx) => ctx.db.query("outbox").collect());
+    expect(outbox.map((o) => [o.requestId, o.payload.event, o.payload.recipientEmail])).toEqual([
+      [upcoming, "request_declined", "bob@example.com"],
+    ]);
+  });
+
   it("removing an already-removed tool is NOT_FOUND", async () => {
     const s = await setup();
     await s.admin.mutation(api.admin.removeTool, { toolId: s.toolId });
