@@ -8,8 +8,10 @@ as returned. n8n sends the email notifications and the daily overdue reminders, 
 it did back in the app.
 
 It runs entirely on your machine, free of charge: Next.js, Clerk (free development instance),
-a local Convex deployment, and n8n + Mailpit in Docker. Every email lands in a local Mailpit inbox.
-Nothing is sent to real addresses.
+a local Convex deployment, and n8n + Mailpit in Docker. Every email LendLoop sends lands in a
+local Mailpit inbox, so the app never emails real addresses. (Clerk's own sign-up verification
+codes are a separate matter; use Clerk test addresses as described in the
+[demo walkthrough](#demo-walkthrough).)
 
 ![Public landing page](docs/screenshots/public-page.png)
 
@@ -101,8 +103,9 @@ sequenceDiagram
   U->>C: requests.create (Clerk JWT)
   C->>C: insert borrowRequest + outbox row (one transaction), schedule deliver
   C->>N: POST /webhook/lendloop-request-events<br/>X-LendLoop-Timestamp, X-LendLoop-Signature
-  N->>N: verify HMAC + 5-min window, validate payload, dedupe on eventId
+  N->>N: verify HMAC + 5-min window, validate payload
   N-->>C: 200 accepted (outbox row → sent)
+  N->>N: skip if this eventId was already seen (dedupe)
   N->>M: email to the tool owner (SMTP)
   N->>C: signed POST /automation-events<br/>{ idempotencyKey: "notify:{eventId}", type: "notification_sent" }
   C-->>N: 201 created (200 duplicate on retry)
@@ -164,15 +167,13 @@ cp .env.example .env
    ```json
    {
      "email": "{{user.primary_email_address}}",
-     "name": "{{user.full_name}}",
-     "given_name": "{{user.first_name}}",
-     "family_name": "{{user.last_name}}"
+     "name": "{{user.full_name}}"
    }
    ```
 
    Convex reads `email` (required: sign-in without it is rejected) and `name` (for greetings;
-   falls back to the email's local part). `given_name` / `family_name` are configured on the
-   reference instance but not read by the code yet.
+   falls back to the email's local part). Extra claims such as `given_name` / `family_name` do
+   no harm, but the code doesn't read them.
 4. **API keys**: copy the publishable key and the secret key into `.env.local`
    (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`).
 
@@ -196,12 +197,15 @@ CONVEX_AGENT_MODE=anonymous npx convex dev
 
 PowerShell: `$env:CONVEX_AGENT_MODE="anonymous"; npx convex dev`
 
-This starts a local Convex backend on 127.0.0.1:3210/3211 as a child process (keep this terminal
-open), with no Convex login. Data lives in `.convex/` in the repo (git-ignored). It writes
+This starts a local Convex backend on ports 3210/3211 as a child process (keep this terminal
+open), with no Convex login. The app reaches it at `http://127.0.0.1:3210`, but the backend
+listens on all interfaces (see [network exposure](#security-and-data-minimization)). Data lives in `.convex/` in the repo (git-ignored). It writes
 `CONVEX_DEPLOYMENT`, `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` to `.env.local`.
 
 Alternative: plain `npx convex dev` asks you to log in to Convex and creates a local deployment
-tied to your account. Everything below works the same.
+tied to your account. Before using it, delete the `CONVEX_DEPLOYMENT=anonymous:anonymous-agent`
+line that `.env.local.example` presets (otherwise the CLI targets the anonymous deployment).
+`convex dev` writes the new value. Everything below works the same.
 
 On the first run the push stops with *"Environment variable CLERK_JWT_ISSUER_DOMAIN is used in
 auth config file but its value was not set"*. Leave `convex dev` running and set the Convex
@@ -312,8 +316,24 @@ placeholder from a real value. Replace the placeholders.
 ## Demo walkthrough
 
 Use two browsers, or two browser profiles, so you can be signed in as two users at once:
-**Owner** and **Borrower**. Each needs its own Clerk account (any email addresses work in a
-Clerk development instance). Keep Mailpit (http://localhost:8025) open in a third tab.
+**Owner** and **Borrower**. Each needs its own Clerk account. Clerk development instances
+still email a verification code at sign-up, so use Clerk **test addresses** unless you want codes
+in your real inbox: any address with the `+clerk_test` subaddress, such as
+`alice+clerk_test@example.com` and `bob+clerk_test@example.com`, verified with the code
+**`424242`**. Clerk sends no email to these while test mode is on (the default for development
+instances; see [Clerk's testing docs](https://clerk.com/docs/guides/development/testing/test-emails-and-phones)).
+Keep Mailpit (http://localhost:8025) open in a third tab.
+
+Who gets which LendLoop email:
+
+| Event | When | Email goes to |
+|---|---|---|
+| `request_created` | Borrower sends a request | Owner |
+| `request_approved` | Owner approves | Borrower |
+| `request_declined` | Owner declines (or the tool is removed while the request is pending) | Borrower |
+| `request_cancelled` | Borrower cancels a pending request | Owner |
+| `request_returned` | Owner marks the loan returned | Borrower (receipt) |
+| overdue reminder | Daily schedule, for each overdue loan not yet reminded today | Borrower |
 
 1. **Public page.** Signed out, open http://localhost:3000. It shows the tagline, the available
    tools (name and category only) and "Sign in to lend or borrow".
@@ -341,8 +361,8 @@ Clerk development instance). Keep Mailpit (http://localhost:8025) open in a thir
      MSYS_NO_PATHCONV=1 docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=LendLoopRemind01
      ```
 
-     The running n8n instance already uses the task-runner broker port 5679, so the CLI
-     process needs a different one. Alternatively, open the workflow in the n8n UI and click
+     (PowerShell: drop the `MSYS_NO_PATHCONV=1` prefix.) The running n8n instance already uses
+     the task-runner broker port 5679, so the CLI process needs a different one. Alternatively, open the workflow in the n8n UI and click
      **Execute workflow**.
 
    Borrower gets "Reminder: please return the …", and the loan's activity shows "Reminder sent".
@@ -353,7 +373,7 @@ Clerk development instance). Keep Mailpit (http://localhost:8025) open in a thir
    from the CLI or by hand in the UI that fails does **not** trigger the error workflow. It shows
    up as failed in n8n's execution list instead.
 9. **See a failure.** Stop Mailpit (`docker compose stop mailpit`) and create a request. The
-   send email node retries for about 30 s, then the error workflow runs and records
+   send email node tries 3 times, 5 s apart, then the error workflow runs and records
    `workflow_failed`, which appears under **Admin → Automation failures**. Its alert email is
    delivered only if Mailpit is back within the alert's own retries; the Convex record is written
    either way. Run `docker compose start mailpit` afterwards. Stopping n8n instead
@@ -362,14 +382,19 @@ Clerk development instance). Keep Mailpit (http://localhost:8025) open in a thir
 
 ## Security and data minimization
 
-- **RBAC in Convex, not the UI.** Every public query and mutation starts with a helper from
-  `convex/lib/auth.ts`: `requireUser`, `requireAdmin`, `requireToolOwner` or
-  `requireRequestParty`. The UI hides buttons too, but that is cosmetic. Roles live in the
+- **RBAC in Convex, not the UI.** Every public query and mutation that reads or changes
+  member data starts with a helper from `convex/lib/auth.ts`: `requireUser`, `requireAdmin`,
+  `requireToolOwner` or `requireRequestParty`. The exceptions are deliberate:
+  `tools.listPublic` is the unauthenticated landing-page query (see the projection below), and
+  `users.store` / `users.me` work from the caller's own verified Clerk identity. The UI hides
+  buttons too, but that is cosmetic. Roles live in the
   Convex `users` table. `users.store` takes no arguments, so a client can't set its own role or
   Trusted Lender flag. The first admin is promoted with an internal mutation run from the CLI.
 - **Input validation.** Convex validators plus explicit checks: fixed category and condition
   lists, name 1–80 characters, description up to 500, strict `YYYY-MM-DD` dates, and loans of
-  at most 30 days. The HTTP actions accept only known body keys with bounded lengths.
+  at most 30 days. The HTTP actions accept only known body keys: `idempotencyKey` (1–200
+  characters), `type` (one of three values), `detail` (up to 500 characters) and `requestId`,
+  which must parse as a real `borrowRequests` id (`normalizeId`), else 400.
 - **Public page projection.** `tools.listPublic` builds `{ name, category }` explicitly for
   each available tool. It never spreads the document, so owner ids and descriptions can't leak.
   Admin and loan views show display names, never emails (the admin Users tab is the exception).
@@ -383,7 +408,9 @@ Clerk development instance). Keep Mailpit (http://localhost:8025) open in a thir
   receiver checks the signature over the raw bytes, rejects timestamps more than 5 minutes off
   (replay window), compares in constant time, and fails closed if the secret is missing. The
   same rules apply in Convex's HTTP actions and in n8n's "Verify signature" Code node. The
-  GET to `/overdue-loans` signs an empty body. Failed checks return a generic 401.
+  GET to `/overdue-loans` signs an empty body. A failed check returns a generic 401. If the
+  secret isn't configured, Convex answers 500 ("Server misconfigured") and n8n's verify step
+  rejects the request, so nothing is accepted unsigned.
 - **Idempotent write-backs.** `automationEvents.idempotencyKey` is checked and inserted in
   one Convex transaction: `notify:{eventId}`, `reminder:{requestId}:{YYYY-MM-DD}`,
   `failure:{executionId}`. A retried POST returns 200 "duplicate" and creates no second row. n8n
@@ -395,8 +422,11 @@ Clerk development instance). Keep Mailpit (http://localhost:8025) open in a thir
   workflow and credential JSON contain no secrets: `scripts/check-workflows.mjs` scans them in
   CI. The export script also strips instance metadata (owner name/email, project ids) from raw
   n8n exports.
-- **Network exposure.** All compose ports are bound to 127.0.0.1. Mailpit's inbox and the n8n
-  editor are not reachable from your LAN.
+- **Network exposure.** All compose ports are bound to 127.0.0.1, so Mailpit's inbox and the
+  n8n editor are not reachable from your LAN. The Convex local backend, however, listens on
+  `0.0.0.0:3210/3211`, so other machines on your network can reach it. They still can't do
+  anything without a valid Clerk JWT, the HMAC secret or the deployment's admin key. Block
+  those ports in your firewall if that matters on your network.
 - **Soft deletes.** Removed tools keep their history (`removedAt`). Pending requests on them are
   declined with a notification. An owner can't remove a tool while it is on an approved loan.
 - **Error text.** Outbox errors store HTTP status codes only (response bodies could echo
@@ -488,6 +518,7 @@ hand against the running stack. There is no automated end-to-end test.
   through the error workflow and the admin view instead, which I preferred over the risk of
   duplicate emails.
 - **No seed data.** Create your own users and tools with the walkthrough.
+- **The local Convex backend listens on all interfaces** (see network exposure).
 - **Anonymous Convex agent mode** (`CONVEX_AGENT_MODE=anonymous`) is a beta feature of the
   Convex CLI. If it misbehaves, use plain `npx convex dev` with a free Convex account.
 - **Dates are UTC calendar days** (see production changes).
