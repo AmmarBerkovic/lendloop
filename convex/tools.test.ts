@@ -90,6 +90,17 @@ describe("tools", () => {
     expect((await t.run((ctx) => ctx.db.get(id)))?.name).toBe("Hedge trimmer");
   });
 
+  it("create keeps line breaks in the description but trims it", async () => {
+    const { t, owner } = await setup();
+    const id = await owner.mutation(api.tools.create, {
+      ...valid,
+      description: "  Includes:\r\n- two   batteries\n\n\n\n- charger  \n ",
+    });
+    expect((await t.run((ctx) => ctx.db.get(id)))?.description).toBe(
+      "Includes:\n- two batteries\n\n- charger",
+    );
+  });
+
   it("update by non-owner is FORBIDDEN; owner can update", async () => {
     const { owner, other } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);

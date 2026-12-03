@@ -28,7 +28,9 @@ export function ListingRow({ tool }: { tool: Listing }) {
           </Badge>
         </div>
         {tool.description ? (
-          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{tool.description}</p>
+          <p className="mt-1 line-clamp-2 text-sm whitespace-pre-line text-muted-foreground">
+            {tool.description}
+          </p>
         ) : null}
         {tool.hasActiveLoan ? (
           <p id={`blocked-${tool._id}`} className="mt-1 text-xs text-muted-foreground">

@@ -41,6 +41,7 @@ function validateToolInput(input: ToolInput): ToolInput {
       field: "Description",
       min: 0,
       max: DESCRIPTION_MAX,
+      multiline: true,
     }),
   };
 }

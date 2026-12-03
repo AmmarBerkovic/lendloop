@@ -18,12 +18,24 @@ export const NAME_MAX = 80;
 export const DESCRIPTION_MAX = 500;
 export const MAX_LOAN_DAYS = 30;
 
-/** Trims and collapses internal whitespace runs, then enforces length bounds. */
+/**
+ * Normalizes user text, then enforces length bounds.
+ * Single-line (default): trims and collapses every whitespace run to one space.
+ * Multiline: keeps line breaks (CRLF -> LF), collapses other whitespace runs to one
+ * space, trims each line, allows at most one blank line in a row, and trims the ends.
+ */
 export function cleanText(
   value: string,
-  opts: { field: string; min: number; max: number },
+  opts: { field: string; min: number; max: number; multiline?: boolean },
 ): string {
-  const cleaned = value.trim().replace(/\s+/g, " ");
+  const cleaned = opts.multiline
+    ? value
+        .replace(/\r\n?/g, "\n")
+        .replace(/[^\S\n]+/g, " ")
+        .replace(/ *\n */g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim()
+    : value.trim().replace(/\s+/g, " ");
   if (cleaned.length < opts.min) {
     fail(
       "INVALID",
