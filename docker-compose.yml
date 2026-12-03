@@ -1,0 +1,53 @@
+# Local automation stack for LendLoop: n8n (workflows) + Mailpit (SMTP sink and web inbox).
+# Secrets come from .env (git-ignored); copy .env.example to .env first.
+services:
+  n8n:
+    # Pinned to the current "stable" release (3.4.2); never use `latest`.
+    image: docker.n8n.io/n8nio/n8n:3.4.2
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      # Encrypts credentials stored in the n8n database. Required so it stays stable across recreates.
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+      # Public URL n8n uses to build webhook URLs (host-side address).
+      WEBHOOK_URL: http://localhost:5678/
+      # Workflows read LENDLOOP_WEBHOOK_SECRET / CONVEX_HTTP_URL / ADMIN_ALERT_EMAIL via $env,
+      # which n8n blocks by default.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Plain-http localhost: the secure-cookie flag would make the browser drop the session cookie.
+      N8N_SECURE_COOKIE: "false"
+      LENDLOOP_WEBHOOK_SECRET: ${LENDLOOP_WEBHOOK_SECRET:?set LENDLOOP_WEBHOOK_SECRET in .env}
+      # Convex local deployment HTTP actions (site proxy), reached from the container via the host.
+      CONVEX_HTTP_URL: ${CONVEX_HTTP_URL:-http://host.docker.internal:3211}
+      ADMIN_ALERT_EMAIL: ${ADMIN_ALERT_EMAIL:?set ADMIN_ALERT_EMAIL in .env}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:5678/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    ports:
+      - "1025:1025" # SMTP (in-network host: mailpit:1025)
+      - "8025:8025" # web inbox and API
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  n8n_data:
