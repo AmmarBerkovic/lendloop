@@ -1,12 +1,10 @@
-import { Suspense } from "react";
+import { auth } from "@clerk/nextjs/server";
 import { AppShell } from "./AppShell";
 
-export default function AppLayout({ children }: { children: React.ReactNode }) {
-  // Route protection happens in proxy.ts; AppShell also handles the client-side
-  // signed-out state. Convex functions enforce real authorization.
-  return (
-    <Suspense>
-      <AppShell>{children}</AppShell>
-    </Suspense>
-  );
+// Server-side gate (in addition to proxy.ts). Convex functions still enforce
+// real authorization; this only keeps signed-out visitors out of the shell.
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  const { userId, redirectToSignIn } = await auth();
+  if (!userId) return redirectToSignIn();
+  return <AppShell>{children}</AppShell>;
 }
