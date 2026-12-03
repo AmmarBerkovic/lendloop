@@ -113,4 +113,19 @@ describe("CLI", () => {
     expect(r.stderr).toContain("parameters.password");
     expect(r.stderr).not.toContain("hunter2");
   });
+
+  it("also scans credential definitions in n8n/credentials/", () => {
+    const root = mkdtempSync(join(tmpdir(), "wf-"));
+    const dir = join(root, "n8n", "credentials");
+    mkdirSync(dir, { recursive: true });
+    const cred = (password) => wf([{ name: "Mailpit SMTP", type: "smtp", data: { user: "", password, host: "mailpit" } }]);
+    writeFileSync(join(dir, "smtp.json"), cred(""));
+    expect(run(root).status).toBe(0);
+    writeFileSync(join(dir, "smtp.json"), cred("hunter2"));
+    const r = run(root);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("n8n/credentials/smtp.json");
+    expect(r.stderr).toContain("data.password");
+    expect(r.stderr).not.toContain("hunter2");
+  });
 });

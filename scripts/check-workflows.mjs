@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Secret scanner for exported n8n workflows (n8n/workflows/*.json).
+// Secret scanner for committed n8n definitions (n8n/workflows/*.json, n8n/credentials/*.json).
 //
 // Secrets must live in env vars / n8n credentials, never in exported JSON.
 // Usage: node scripts/check-workflows.mjs   (exit 1 if anything suspicious is found)
@@ -102,17 +102,24 @@ function scanRawText(text) {
   return findings;
 }
 
+// Committed n8n definitions: exported workflows and importable credential stubs.
+const SCAN_DIRS = ["n8n/workflows", "n8n/credentials"];
+
 function main() {
-  const dir = join(process.cwd(), "n8n", "workflows");
-  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
+  const files = SCAN_DIRS.flatMap((rel) => {
+    const dir = join(process.cwd(), ...rel.split("/"));
+    return existsSync(dir)
+      ? readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => `${rel}/${f}`)
+      : [];
+  });
   if (files.length === 0) {
-    console.log("check-workflows: no workflow files in n8n/workflows/, nothing to scan.");
+    console.log("check-workflows: no workflow or credential files in n8n/, nothing to scan.");
     return 0;
   }
   let failed = false;
   for (const file of files) {
-    const findings = findSecrets(readFileSync(join(dir, file), "utf8"));
-    for (const f of findings) console.error(`n8n/workflows/${file}: ${f}`);
+    const findings = findSecrets(readFileSync(join(process.cwd(), ...file.split("/")), "utf8"));
+    for (const f of findings) console.error(`${file}: ${f}`);
     if (findings.length) failed = true;
   }
   if (failed) {

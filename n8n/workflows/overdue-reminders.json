@@ -4,9 +4,9 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Overdue reminders (daily 08:00 UTC, or run manually)\n1. Signed GET `/overdue-loans` -> `{ loans: [{ requestId, borrowerEmail, borrowerFirstName, toolName, endDate }] }` (only what the email needs). Convex already leaves out loans reminded today.\n2. One email per loan, then a signed POST `reminder_sent` with key `reminder:{requestId}:{YYYY-MM-DD}` (UTC).\n\nRunning it twice on the same day sends nothing the second time, and Convex keeps exactly one reminder row per loan per day.",
-        "width": 640,
-        "height": 280
+        "content": "## Overdue reminders (daily 08:00 UTC, or run manually)\n1. Signed GET `/overdue-loans` -> `{ loans: [{ requestId, borrowerEmail, borrowerFirstName, toolName, endDate }] }` (only what the email needs). Convex already leaves out loans reminded today.\n2. **One loan at a time** (Loop Over Items, batch size 1): send the email, then immediately a signed POST `reminder_sent` with key `reminder:{requestId}:{YYYY-MM-DD}` (UTC), then the next loan.\n\nEvery email that went out is recorded before the next loan is tried. If a loan still fails after its retries, the run stops there and the error workflow fires; a re-run the same day emails only the loans that were not recorded. Convex keeps exactly one reminder row per loan per day.",
+        "width": 700,
+        "height": 340
       },
       "id": "00000000-0000-4000-8000-000100000101",
       "name": "Overview",
@@ -29,7 +29,7 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        600,
+        660,
         -400
       ]
     },
@@ -134,7 +134,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        900,
+        1120,
         40
       ]
     },
@@ -154,7 +154,7 @@
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
       "position": [
-        1120,
+        1340,
         40
       ],
       "retryOnFail": true,
@@ -177,7 +177,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1340,
+        1560,
         40
       ]
     },
@@ -211,12 +211,28 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1560,
+        1780,
         40
       ],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "00000000-0000-4000-8000-000100000112",
+      "name": "Loop over loans",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        900,
+        40
+      ],
+      "notes": "Batch size 1: each loan's email is followed by its reminder_sent record before the next loan starts.",
+      "notesInFlow": false
     }
   ],
   "connections": {
@@ -268,6 +284,18 @@
       "main": [
         [
           {
+            "node": "Loop over loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop over loans": {
+      "main": [
+        [],
+        [
+          {
             "node": "Compose reminder",
             "type": "main",
             "index": 0
@@ -302,6 +330,17 @@
         [
           {
             "node": "Record reminder_sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record reminder_sent": {
+      "main": [
+        [
+          {
+            "node": "Loop over loans",
             "type": "main",
             "index": 0
           }
