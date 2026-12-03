@@ -6,7 +6,7 @@ services:
     image: docker.n8n.io/n8nio/n8n:3.4.2
     restart: unless-stopped
     ports:
-      - "5678:5678"
+      - "127.0.0.1:5678:5678" # loopback only: n8n UI/API must not be exposed to the LAN
     environment:
       # Encrypts credentials stored in the n8n database. Required so it stays stable across recreates.
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
@@ -41,8 +41,8 @@ services:
     image: axllent/mailpit:v1.34.1
     restart: unless-stopped
     ports:
-      - "1025:1025" # SMTP (in-network host: mailpit:1025)
-      - "8025:8025" # web inbox and API
+      - "127.0.0.1:1025:1025" # SMTP, loopback only (in-network host: mailpit:1025)
+      - "127.0.0.1:8025:8025" # web inbox/API is unauthenticated: loopback only
     healthcheck:
       test: ["CMD", "/mailpit", "readyz"]
       interval: 10s
