@@ -133,7 +133,7 @@ n8n/credentials/          the "Mailpit SMTP" credential definition (no secret: M
 scripts/                  check-workflows.mjs (secret scanner, runs in CI), export-workflows.mjs
 docker-compose.yml        n8n + Mailpit
 .github/workflows/ci.yml  typecheck, lint, test, workflow secret scan
-docs/                     original brief, design spec, implementation plan
+docs/screenshots/         README screenshots
 ```
 
 ## Local setup
