@@ -31,7 +31,7 @@ Contents: [Features](#features) · [Architecture](#architecture) · [Local setup
   "Sign in to lend or borrow" button wired to Clerk.
 - **Signed-in app**: `/tools` (all tools with availability and Trusted Lender badges, category
   filter, request form), `/my/listings` (create, edit, delete), `/my/requests` (status, cancel,
-  activity), `/my/incoming` (approve, decline, mark returned, activity).
+  activity), `/my/incoming` ("Incoming requests": approve, decline, mark returned, activity).
 - **Admin** (`/admin`): remove any listing, view all loans, toggle Trusted Lender, and see
   failed automations (outbox deliveries that ran out of retries and failed n8n workflows).
 - **Automations** (n8n): request notifications, daily overdue reminders, and an error workflow.
@@ -47,14 +47,20 @@ These are my calls where the brief left room. They are enforced in Convex and co
 - Approving fails if the dates overlap a loan that is already approved for that tool. Other
   overlapping pending requests stay pending, and the owner can decline them.
 - An owner may approve a pending request even after its start date has passed (the borrower may
-  have picked the tool up already). I chose not to auto-expire requests.
+  have picked the tool up already), but not once its end date has passed: that would create a
+  loan that is overdue before the tool changed hands. Such a request shows as **Expired** and
+  only Decline (owner) or Cancel (borrower) is offered. Nothing expires automatically.
 - Only the borrower can cancel, and only while pending. Only the owner can approve, decline and
   mark returned.
 - "Available" means: not removed, and no approved, un-returned loan that has started. Overdue
-  means: approved, `endDate` before today (UTC), not returned.
+  means: approved, `endDate` before today (UTC), not returned. Request badges follow the same
+  rule: an approved loan reads **Approved** until its start date, **On loan** from then on, and
+  **Overdue** after its end date.
 - An owner can't delete a tool that has an approved loan. Deleting (by the owner or an admin)
   is a soft delete (`removedAt`), so loan history stays intact. Pending requests on a removed
-  tool are declined, and their borrowers are notified.
+  tool are declined, and their borrowers are notified. When an admin removes a tool, approved
+  loans that haven't started yet are declined and notified the same way. A loan already under
+  way stays approved, so the owner can still mark it returned.
 
 ## Architecture
 
@@ -109,7 +115,7 @@ sequenceDiagram
   N->>M: email to the tool owner (SMTP)
   N->>C: signed POST /automation-events<br/>{ idempotencyKey: "notify:{eventId}", type: "notification_sent" }
   C-->>N: 201 created (200 duplicate on retry)
-  Note over C: owner's Incoming view shows "Notification sent"
+  Note over C: owner's Incoming requests view shows "Notification sent"
 ```
 
 The overdue reminder runs the other way: n8n's daily schedule (08:00 UTC) sends a signed GET to
@@ -330,7 +336,7 @@ Who gets which LendLoop email:
 |---|---|---|
 | `request_created` | Borrower sends a request | Owner |
 | `request_approved` | Owner approves | Borrower |
-| `request_declined` | Owner declines (or the tool is removed while the request is pending) | Borrower |
+| `request_declined` | Owner declines, or the tool is removed while the request is pending (or, by an admin, before an approved loan starts) | Borrower |
 | `request_cancelled` | Borrower cancels a pending request | Owner |
 | `request_returned` | Owner marks the loan returned | Borrower (receipt) |
 | overdue reminder | Daily schedule, for each overdue loan not yet reminded today | Borrower |
@@ -342,9 +348,10 @@ Who gets which LendLoop email:
 3. **Request it.** As Borrower: go to **Tools**, optionally filter by category, and request the
    tool for a date range starting today or later.
 4. **Owner is notified.** Mailpit shows "New borrow request for your …" addressed to Owner.
-   Owner's **Incoming** view shows the request. Expand **Activity** to see "Notification sent".
+   Owner's **Incoming requests** view shows the request. Expand **Activity** to see "Notification sent".
 5. **Approve.** As Owner: approve. Mailpit shows the approval email to Borrower, and Borrower's
-   **My requests** activity shows "Notification sent". Decline and cancel work the same way.
+   **My requests** activity shows "Notification sent". The badge reads **Approved** until the
+   start date and **On loan** from then on. Decline and cancel work the same way.
 6. **Return.** As Owner: **Mark returned**. Borrower gets a receipt email.
 7. **Admin view.** Promote one account (setup step 7) and open **Admin**: remove any listing,
    see all loans, toggle Trusted Lender (a badge appears on that lender's tools), and check
@@ -410,7 +417,10 @@ Who gets which LendLoop email:
   same rules apply in Convex's HTTP actions and in n8n's "Verify signature" Code node. The
   GET to `/overdue-loans` signs an empty body. A failed check returns a generic 401. If the
   secret isn't configured, Convex answers 500 ("Server misconfigured") and n8n's verify step
-  rejects the request, so nothing is accepted unsigned.
+  rejects the request, so nothing is accepted unsigned. Both senders emit lowercase hex, and
+  Convex accepts only lowercase. n8n's node decodes the hex with `Buffer.from(sig, "hex")`, so
+  it would also accept the uppercase spelling of a valid signature. That is harmless: the MAC
+  bytes must still match.
 - **Idempotent write-backs.** `automationEvents.idempotencyKey` is checked and inserted in
   one Convex transaction: `notify:{eventId}`, `reminder:{requestId}:{YYYY-MM-DD}`,
   `failure:{executionId}`. A retried POST returns 200 "duplicate" and creates no second row. n8n
@@ -427,8 +437,9 @@ Who gets which LendLoop email:
   `0.0.0.0:3210/3211`, so other machines on your network can reach it. They still can't do
   anything without a valid Clerk JWT, the HMAC secret or the deployment's admin key. Block
   those ports in your firewall if that matters on your network.
-- **Soft deletes.** Removed tools keep their history (`removedAt`). Pending requests on them are
-  declined with a notification. An owner can't remove a tool while it is on an approved loan.
+- **Soft deletes.** Removed tools keep their history (`removedAt`). Pending requests on them (and,
+  for admin removals, approved loans that haven't started) are declined with a notification. An
+  owner can't remove a tool while it has an approved loan.
 - **Error text.** Outbox errors store HTTP status codes only (response bodies could echo
   personal data). The error workflow redacts email addresses from failure messages before
   storing them.
@@ -483,6 +494,9 @@ hand against the running stack. There is no automated end-to-end test.
 - **Execution data retention.** n8n keeps execution data, including the recipient email in the
   payload, for 14 days by default. In production I would set `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`
   and a shorter `EXECUTIONS_DATA_MAX_AGE` for stricter data minimization.
+- **Outbox pruning.** Convex `outbox` rows keep their payload, including the recipient email,
+  after they are sent. A daily cron would delete `sent` rows older than a few days (and
+  `failed` rows once an admin has seen them).
 - **Real email provider** (SES, Postmark, …) with SPF/DKIM, bounce handling, and an unsubscribe
   or notification-preference setting.
 - **Secret rotation.** Rotate `LENDLOOP_WEBHOOK_SECRET` with a short overlap period (accept the
@@ -522,3 +536,12 @@ hand against the running stack. There is no automated end-to-end test.
 - **Anonymous Convex agent mode** (`CONVEX_AGENT_MODE=anonymous`) is a beta feature of the
   Convex CLI. If it misbehaves, use plain `npx convex dev` with a free Convex account.
 - **Dates are UTC calendar days** (see production changes).
+- **Date-based badges can lag at midnight UTC.** "Available", "Approved"/"On loan", "Overdue"
+  and "Expired" are computed inside Convex queries from today's date. Convex re-runs a query
+  only when the data it read changes, so an open tab (or the cached public list) can show
+  yesterday's state until the next write to those tables or a reload. Passing `today` from the
+  client as an argument would fix it (the overdue-reminder endpoint already works that way).
+- **An approved loan can't be cancelled before it starts.** As in the spec, only pending
+  requests can be cancelled. If plans change, the owner's only option is **Mark returned**,
+  which sends the borrower a "thanks for returning" receipt. A "withdraw approval" or
+  "cancel loan" action would be the next lifecycle addition.
