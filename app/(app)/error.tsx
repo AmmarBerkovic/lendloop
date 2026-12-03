@@ -4,7 +4,11 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
 import { errorMessage } from "@/lib/errors";
 
-/** Route-level error boundary: failed queries (e.g. a non-admin hitting /admin) land here. */
+/**
+ * Route-level error boundary: a query or render that throws (e.g. a backend error
+ * or an unreachable deployment) lands here. Expected states such as a non-admin on
+ * /admin are rendered by the pages themselves.
+ */
 export default function AppError({ error, reset }: { error: Error; reset: () => void }) {
   return (
     <EmptyState

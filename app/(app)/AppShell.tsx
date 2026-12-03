@@ -13,7 +13,7 @@ const LINKS = [
   { href: "/tools", label: "Tools" },
   { href: "/my/listings", label: "My listings" },
   { href: "/my/requests", label: "My requests" },
-  { href: "/my/incoming", label: "Incoming" },
+  { href: "/my/incoming", label: "Incoming requests" },
 ];
 
 function Nav() {

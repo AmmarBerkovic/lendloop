@@ -16,7 +16,7 @@ const COPY = {
     emptyDescription: "Browse Tools and request something you need.",
   },
   owner: {
-    title: "Incoming",
+    title: "Incoming requests",
     description: "Requests for tools you've listed.",
     emptyTitle: "Nothing incoming",
     emptyDescription: "When a neighbor asks to borrow one of your tools it shows up here.",

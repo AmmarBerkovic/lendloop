@@ -109,12 +109,12 @@ export const failedAutomations = query({
         at: o.failedAt ?? o._creationTime,
       })),
       ...events.map((e) => ({
-          source: "workflow" as const,
-          id: e._id as string,
-          requestId: e.requestId,
-          message: e.detail ?? "Workflow failed",
-          at: e.occurredAt,
-        })),
+        source: "workflow" as const,
+        id: e._id as string,
+        requestId: e.requestId,
+        message: e.detail ?? "Workflow failed",
+        at: e.occurredAt,
+      })),
     ];
     return rows.sort((a, b) => b.at - a.at);
   },
