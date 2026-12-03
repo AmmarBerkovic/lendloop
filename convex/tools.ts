@@ -6,12 +6,7 @@ import { getCurrentUser, requireToolOwner, requireUser } from "./lib/auth";
 import { todayUtc } from "./lib/dates";
 import { fail } from "./lib/errors";
 import { notifyRequest } from "./outbox";
-import {
-  CATEGORIES,
-  DESCRIPTION_MAX,
-  NAME_MAX,
-  cleanText,
-} from "./lib/validation";
+import { CATEGORIES, DESCRIPTION_MAX, NAME_MAX, cleanText } from "./lib/validation";
 
 const conditionValidator = v.union(
   v.literal("new"),
@@ -146,7 +141,13 @@ export const mine = query({
     const result = [];
     for (const tool of tools) {
       if (tool.removedAt !== undefined) continue;
-      result.push({ ...tool, available: await isAvailable(ctx, tool._id, today) });
+      const loans = await activeLoans(ctx, tool._id);
+      result.push({
+        ...tool,
+        available: !loans.some((l) => l.startDate <= today),
+        // Any approved, un-returned loan (even a future one) blocks tools.remove.
+        hasActiveLoan: loans.length > 0,
+      });
     }
     return result;
   },

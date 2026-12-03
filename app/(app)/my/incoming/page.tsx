@@ -1,6 +1,7 @@
-export const metadata = { title: "Incoming requests" };
+import { RequestList } from "@/components/requests/RequestList";
 
-// Placeholder: the real page is built in Task 12.
+export const metadata = { title: "Incoming" };
+
 export default function Page() {
-  return <h1 className="text-2xl font-semibold tracking-tight">Incoming requests</h1>;
+  return <RequestList role="owner" />;
 }

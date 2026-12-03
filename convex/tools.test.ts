@@ -13,7 +13,11 @@ const valid = {
 
 async function setup() {
   const t = makeT();
-  const ownerId = await seedUser(t, { clerkId: "owner", name: "Olive Owner", email: "olive@example.com" });
+  const ownerId = await seedUser(t, {
+    clerkId: "owner",
+    name: "Olive Owner",
+    email: "olive@example.com",
+  });
   const otherId = await seedUser(t, { clerkId: "other", name: "Otto Other" });
   return {
     t,
@@ -74,7 +78,10 @@ describe("tools", () => {
       owner.mutation(api.tools.create, { ...valid, description: "x".repeat(501) }),
       "INVALID",
     );
-    await expectCode(owner.mutation(api.tools.create, { ...valid, category: "Weapons" }), "INVALID");
+    await expectCode(
+      owner.mutation(api.tools.create, { ...valid, category: "Weapons" }),
+      "INVALID",
+    );
   });
 
   it("create trims and collapses whitespace in the name", async () => {
@@ -86,7 +93,10 @@ describe("tools", () => {
   it("update by non-owner is FORBIDDEN; owner can update", async () => {
     const { owner, other } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);
-    await expectCode(other.mutation(api.tools.update, { toolId, ...valid, name: "Hijack" }), "FORBIDDEN");
+    await expectCode(
+      other.mutation(api.tools.update, { toolId, ...valid, name: "Hijack" }),
+      "FORBIDDEN",
+    );
     await owner.mutation(api.tools.update, { toolId, ...valid, name: "Better drill" });
     const mine = await owner.query(api.tools.mine, {});
     expect(mine[0]?.name).toBe("Better drill");
@@ -114,18 +124,60 @@ describe("tools", () => {
   it("browse marks tool unavailable during an approved loan covering today", async () => {
     const { t, owner, other, ownerId, otherId } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);
-    await seedRequest(t, toolId, ownerId, otherId, "approved", addDays(todayUtc(), -1), addDays(todayUtc(), 2));
+    await seedRequest(
+      t,
+      toolId,
+      ownerId,
+      otherId,
+      "approved",
+      addDays(todayUtc(), -1),
+      addDays(todayUtc(), 2),
+    );
     expect((await other.query(api.tools.browse, {}))[0]?.available).toBe(false);
     expect((await owner.query(api.tools.mine, {}))[0]?.available).toBe(false);
+  });
+
+  it("mine.hasActiveLoan is true for any approved un-returned loan, even a future one", async () => {
+    const { t, owner, ownerId, otherId } = await setup();
+    const toolId = await owner.mutation(api.tools.create, valid);
+    expect((await owner.query(api.tools.mine, {}))[0]?.hasActiveLoan).toBe(false);
+    await seedRequest(
+      t,
+      toolId,
+      ownerId,
+      otherId,
+      "approved",
+      addDays(todayUtc(), 5),
+      addDays(todayUtc(), 7),
+    );
+    const row = (await owner.query(api.tools.mine, {}))[0];
+    expect(row).toMatchObject({ available: true, hasActiveLoan: true });
+    await expectCode(owner.mutation(api.tools.remove, { toolId }), "CONFLICT");
   });
 
   it("overdue approved loan still counts as unavailable; future or returned does not", async () => {
     const { t, owner, other, ownerId, otherId } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);
-    const id = await seedRequest(t, toolId, ownerId, otherId, "approved", addDays(todayUtc(), -10), addDays(todayUtc(), -5));
+    const id = await seedRequest(
+      t,
+      toolId,
+      ownerId,
+      otherId,
+      "approved",
+      addDays(todayUtc(), -10),
+      addDays(todayUtc(), -5),
+    );
     expect((await other.query(api.tools.browse, {}))[0]?.available).toBe(false);
     await t.run((ctx) => ctx.db.patch(id, { status: "returned" }));
-    await seedRequest(t, toolId, ownerId, otherId, "approved", addDays(todayUtc(), 5), addDays(todayUtc(), 7));
+    await seedRequest(
+      t,
+      toolId,
+      ownerId,
+      otherId,
+      "approved",
+      addDays(todayUtc(), 5),
+      addDays(todayUtc(), 7),
+    );
     expect((await other.query(api.tools.browse, {}))[0]?.available).toBe(true);
   });
 
@@ -145,7 +197,15 @@ describe("tools", () => {
   it("remove declines pending requests and hides tool from listPublic", async () => {
     const { t, owner, ownerId, otherId } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);
-    const reqId = await seedRequest(t, toolId, ownerId, otherId, "pending", todayUtc(), addDays(todayUtc(), 2));
+    const reqId = await seedRequest(
+      t,
+      toolId,
+      ownerId,
+      otherId,
+      "pending",
+      todayUtc(),
+      addDays(todayUtc(), 2),
+    );
     await owner.mutation(api.tools.remove, { toolId });
     expect((await t.run((ctx) => ctx.db.get(reqId)))?.status).toBe("declined");
     expect(await t.query(api.tools.listPublic, {})).toEqual([]);
