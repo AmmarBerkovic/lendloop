@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { notificationPayload } from "./lib/notification";
 
 export default defineSchema({
   users: defineTable({
@@ -60,11 +61,13 @@ export default defineSchema({
   // Transactional outbox: Convex -> n8n delivery with retries.
   outbox: defineTable({
     kind: v.string(),
-    payload: v.any(),
+    payload: notificationPayload,
     status: v.union(v.literal("pending"), v.literal("sent"), v.literal("failed")),
     attempts: v.number(),
     nextAttemptAt: v.number(),
     lastError: v.optional(v.string()),
+    // Set when the final attempt fails; shown in the admin view.
+    failedAt: v.optional(v.number()),
     requestId: v.id("borrowRequests"),
   }).index("by_status", ["status", "nextAttemptAt"]),
 

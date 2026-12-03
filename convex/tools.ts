@@ -5,6 +5,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser, requireToolOwner, requireUser } from "./lib/auth";
 import { todayUtc } from "./lib/dates";
 import { fail } from "./lib/errors";
+import { notifyRequest } from "./outbox";
 import {
   CATEGORIES,
   DESCRIPTION_MAX,
@@ -76,6 +77,7 @@ export async function retireTool(ctx: MutationCtx, toolId: Id<"tools">): Promise
     .collect();
   for (const request of pending) {
     await ctx.db.patch(request._id, { status: "declined", decidedAt: now });
+    await notifyRequest(ctx, request, "request_declined");
   }
 }
 

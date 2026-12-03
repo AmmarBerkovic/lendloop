@@ -100,7 +100,7 @@ export const failedAutomations = query({
         id: o._id as string,
         requestId: o.requestId,
         message: o.lastError ?? `Delivery of ${o.kind} failed after ${o.attempts} attempts`,
-        at: o._creationTime,
+        at: o.failedAt ?? o._creationTime,
       })),
       ...events
         .filter((e) => e.type === "workflow_failed")

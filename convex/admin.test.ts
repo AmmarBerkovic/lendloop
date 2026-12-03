@@ -151,7 +151,15 @@ describe("admin.failedAutomations", () => {
     await s.t.run(async (ctx) => {
       await ctx.db.insert("outbox", {
         kind: "request_created",
-        payload: { ownerEmail: "secret-owner@example.com" },
+        payload: {
+          requestId,
+          event: "request_created",
+          toolName: "Drill",
+          recipientEmail: "secret-owner@example.com",
+          recipientFirstName: "Olive",
+          startDate: "2030-01-01",
+          endDate: "2030-01-02",
+        },
         status: "failed",
         attempts: 5,
         nextAttemptAt: 0,
@@ -160,7 +168,15 @@ describe("admin.failedAutomations", () => {
       });
       await ctx.db.insert("outbox", {
         kind: "request_created",
-        payload: { ownerEmail: "pending@example.com" },
+        payload: {
+          requestId,
+          event: "request_created",
+          toolName: "Drill",
+          recipientEmail: "pending@example.com",
+          recipientFirstName: "Olive",
+          startDate: "2030-01-01",
+          endDate: "2030-01-02",
+        },
         status: "pending",
         attempts: 0,
         nextAttemptAt: 0,

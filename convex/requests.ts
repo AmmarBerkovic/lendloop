@@ -6,14 +6,24 @@ import { requireRequestParty, requireUser } from "./lib/auth";
 import { daysInclusive, isIsoDate, rangesOverlap, todayUtc } from "./lib/dates";
 import { fail } from "./lib/errors";
 import { MAX_LOAN_DAYS } from "./lib/validation";
+import type { NotificationEvent } from "./lib/notification";
+import { notifyRequest } from "./outbox";
 import { activeLoans } from "./tools";
 
 type Status = Doc<"borrowRequests">["status"];
 
+const EVENT_FOR: Record<Status, NotificationEvent> = {
+  pending: "request_created",
+  approved: "request_approved",
+  declined: "request_declined",
+  cancelled: "request_cancelled",
+  returned: "request_returned",
+};
+
 /**
  * Single place where a request changes status. Enforces the allowed `from`
  * state (CONFLICT naming the current status otherwise) and stamps timestamps.
- * Task 9 hooks outbox notifications in here.
+ * Also enqueues the matching notification (same transaction as the change).
  */
 async function transition(
   ctx: MutationCtx,
@@ -30,6 +40,7 @@ async function transition(
     ...(to === "approved" || to === "declined" ? { decidedAt: now } : {}),
     ...(to === "returned" ? { returnedAt: now } : {}),
   });
+  await notifyRequest(ctx, request, EVENT_FOR[to]);
 }
 
 export const create = mutation({
@@ -65,7 +76,7 @@ export const create = mutation({
       }
     }
 
-    return await ctx.db.insert("borrowRequests", {
+    const requestId = await ctx.db.insert("borrowRequests", {
       toolId,
       borrowerId: user._id,
       ownerId: tool.ownerId,
@@ -74,6 +85,9 @@ export const create = mutation({
       status: "pending",
       createdAt: Date.now(),
     });
+    const created = await ctx.db.get(requestId);
+    if (created) await notifyRequest(ctx, created, "request_created");
+    return requestId;
   },
 });
 
