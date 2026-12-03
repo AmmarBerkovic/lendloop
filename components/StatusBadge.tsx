@@ -20,18 +20,42 @@ const STATUS: Record<RequestStatus, { label: string; className: string }> = {
   },
 };
 
-/** Badge for a borrow request's lifecycle state. `overdue` overrides an approved loan. */
+/**
+ * Badge for a borrow request's lifecycle state, using the flags from the backend view:
+ * an approved loan reads "Approved" until its start date, "On loan" once it has
+ * started (the same rule that makes the tool unavailable) and "Overdue" after its end
+ * date. A pending request past its end date reads "Expired".
+ */
 export function StatusBadge({
   status,
-  overdue = false,
+  started,
+  overdue,
+  expired,
   className,
 }: {
   status: RequestStatus;
-  overdue?: boolean;
+  started: boolean;
+  overdue: boolean;
+  expired: boolean;
   className?: string;
 }) {
-  if (overdue && status === "approved") {
+  if (status === "approved" && overdue) {
     return <Badge className={cn("bg-destructive text-white", className)}>Overdue</Badge>;
+  }
+  if (status === "approved" && !started) {
+    return (
+      <Badge
+        className={cn(
+          "bg-indigo-100 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-200",
+          className,
+        )}
+      >
+        Approved
+      </Badge>
+    );
+  }
+  if (status === "pending" && expired) {
+    return <Badge className={cn("bg-muted text-muted-foreground", className)}>Expired</Badge>;
   }
   const { label, className: tone } = STATUS[status];
   return <Badge className={cn(tone, className)}>{label}</Badge>;

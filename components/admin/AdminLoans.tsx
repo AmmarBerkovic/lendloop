@@ -52,7 +52,12 @@ export function AdminLoans() {
               {formatRange(l.startDate, l.endDate)}
             </TableCell>
             <TableCell>
-              <StatusBadge status={l.status} overdue={l.overdue} />
+              <StatusBadge
+                status={l.status}
+                started={l.started}
+                overdue={l.overdue}
+                expired={l.expired}
+              />
             </TableCell>
             <TableCell className="whitespace-normal">
               <ActivityList requestId={l._id} />

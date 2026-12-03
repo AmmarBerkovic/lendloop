@@ -226,6 +226,45 @@ describe("requests.approve / decline", () => {
     await s.owner.mutation(api.requests.approve, { requestId: second });
   });
 
+  it("approve rejects a pending request whose end date has passed", async () => {
+    const s = await setup();
+    const id = await s.t.run((ctx) =>
+      ctx.db.insert("borrowRequests", {
+        toolId: s.toolId,
+        ownerId: s.ownerId,
+        borrowerId: s.borrowerId,
+        startDate: addDays(today(), -5),
+        endDate: addDays(today(), -1),
+        status: "pending",
+        createdAt: Date.now(),
+      }),
+    );
+    await expect(s.owner.mutation(api.requests.approve, { requestId: id })).rejects.toThrow(
+      /dates have passed/,
+    );
+    await expectCode(s.owner.mutation(api.requests.approve, { requestId: id }), "CONFLICT");
+    expect((await s.t.run((ctx) => ctx.db.get(id)))?.status).toBe("pending");
+    // declining it is still allowed
+    await s.owner.mutation(api.requests.decline, { requestId: id });
+  });
+
+  it("approve still allows a request that started but ends today", async () => {
+    const s = await setup();
+    const id = await s.t.run((ctx) =>
+      ctx.db.insert("borrowRequests", {
+        toolId: s.toolId,
+        ownerId: s.ownerId,
+        borrowerId: s.borrowerId,
+        startDate: addDays(today(), -2),
+        endDate: today(),
+        status: "pending",
+        createdAt: Date.now(),
+      }),
+    );
+    await s.owner.mutation(api.requests.approve, { requestId: id });
+    expect((await s.t.run((ctx) => ctx.db.get(id)))?.status).toBe("approved");
+  });
+
   it("approve fails when the tool was removed", async () => {
     const s = await setup();
     const id = await pending(s);
@@ -305,6 +344,38 @@ describe("requests.mine / incoming", () => {
     }
     // newest first
     expect(mine.map((r) => r._id)).toEqual([returnedId, overdueId]);
+  });
+
+  it("flag started for approved loans from their start date, and expired for stale pending ones", async () => {
+    const s = await setup();
+    const insert = (status: "pending" | "approved", startOffset: number, endOffset: number, createdAt: number) =>
+      s.t.run((ctx) =>
+        ctx.db.insert("borrowRequests", {
+          toolId: s.toolId,
+          ownerId: s.ownerId,
+          borrowerId: s.borrowerId,
+          startDate: addDays(today(), startOffset),
+          endDate: addDays(today(), endOffset),
+          status,
+          createdAt,
+        }),
+      );
+    const upcoming = await insert("approved", 1, 3, 1);
+    const startsToday = await insert("approved", 0, 2, 2);
+    const overdue = await insert("approved", -5, -1, 3);
+    const stalePending = await insert("pending", -3, -1, 4);
+    const livePending = await insert("pending", -1, 0, 5);
+    for (const list of [
+      await s.borrower.query(api.requests.mine, {}),
+      await s.owner.query(api.requests.incoming, {}),
+    ]) {
+      const byId = (id: string) => list.find((r) => r._id === id);
+      expect(byId(upcoming)).toMatchObject({ started: false, overdue: false, expired: false });
+      expect(byId(startsToday)).toMatchObject({ started: true, overdue: false, expired: false });
+      expect(byId(overdue)).toMatchObject({ started: true, overdue: true, expired: false });
+      expect(byId(stalePending)).toMatchObject({ expired: true, overdue: false });
+      expect(byId(livePending)).toMatchObject({ expired: false });
+    }
   });
 
   it("exposes counterpart display name only, never email", async () => {

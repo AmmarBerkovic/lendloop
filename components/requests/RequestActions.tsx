@@ -10,11 +10,13 @@ import type { RequestStatus } from "@/components/StatusBadge";
 interface Props {
   requestId: Id<"borrowRequests">;
   status: RequestStatus;
+  /** Pending but past its end date: the server refuses approval, so only Decline is offered. */
+  expired: boolean;
   role: "borrower" | "owner";
 }
 
 /** Buttons valid for this role and status. The server re-checks every one of them. */
-export function RequestActions({ requestId, status, role }: Props) {
+export function RequestActions({ requestId, status, expired, role }: Props) {
   const cancel = useAction(useMutation(api.requests.cancel), "Request cancelled.");
   const approve = useAction(useMutation(api.requests.approve), "Request approved.");
   const decline = useAction(useMutation(api.requests.decline), "Request declined.");
@@ -39,15 +41,17 @@ export function RequestActions({ requestId, status, role }: Props) {
   if (role === "owner" && status === "pending") {
     return (
       <div className="flex gap-2">
-        <PendingButton
-          size="sm"
-          pending={approve.pending}
-          pendingLabel="Approving..."
-          disabled={busy}
-          onClick={() => approve.run(args)}
-        >
-          Approve
-        </PendingButton>
+        {expired ? null : (
+          <PendingButton
+            size="sm"
+            pending={approve.pending}
+            pendingLabel="Approving..."
+            disabled={busy}
+            onClick={() => approve.run(args)}
+          >
+            Approve
+          </PendingButton>
+        )}
         <PendingButton
           variant="outline"
           size="sm"

@@ -114,6 +114,11 @@ export const approve = mutation({
     if (request.status !== "pending") {
       fail("CONFLICT", `This request is ${request.status}, so it cannot be approved.`);
     }
+    // Approving after the start date is fine (late decision); after the end date it
+    // would create a loan that is overdue before the tool ever changed hands.
+    if (request.endDate < todayUtc()) {
+      fail("CONFLICT", "These dates have passed. Decline the request instead.");
+    }
     const tool = await ctx.db.get(request.toolId);
     if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
     const loans = await activeLoans(ctx, request.toolId);
@@ -161,7 +166,11 @@ export async function toViews(
       startDate: r.startDate,
       endDate: r.endDate,
       status: r.status,
+      // Approved and started = the tool is out (matches the availability rule in tools.ts).
+      started: r.startDate <= today,
       overdue: r.status === "approved" && r.endDate < today,
+      // Pending past its end date: it can no longer be approved, only declined or cancelled.
+      expired: r.status === "pending" && r.endDate < today,
       createdAt: r.createdAt,
     });
   }

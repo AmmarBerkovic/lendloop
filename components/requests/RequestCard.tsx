@@ -32,7 +32,12 @@ export function RequestCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-medium">{request.toolName}</h3>
-            <StatusBadge status={request.status} overdue={request.overdue} />
+            <StatusBadge
+              status={request.status}
+              started={request.started}
+              overdue={request.overdue}
+              expired={request.expired}
+            />
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
             {role === "borrower" ? "Owner" : "Requested by"} {request.counterpartName}
@@ -46,8 +51,18 @@ export function RequestCard({
               Past its end date and not yet returned.
             </p>
           ) : null}
+          {request.expired ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              These dates have passed, so the request can no longer be approved.
+            </p>
+          ) : null}
         </div>
-        <RequestActions requestId={request._id} status={request.status} role={role} />
+        <RequestActions
+          requestId={request._id}
+          status={request.status}
+          expired={request.expired}
+          role={role}
+        />
       </div>
       <button
         type="button"
