@@ -1,0 +1,320 @@
+{
+  "id": "LendLoopRemind01",
+  "name": "LendLoop - Overdue reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Overdue reminders (daily 08:00 UTC, or run manually)\n1. Signed GET `/overdue-loans` -> `{ loans: [{ requestId, borrowerEmail, borrowerFirstName, toolName, endDate }] }` (only what the email needs). Convex already leaves out loans reminded today.\n2. One email per loan, then a signed POST `reminder_sent` with key `reminder:{requestId}:{YYYY-MM-DD}` (UTC).\n\nRunning it twice on the same day sends nothing the second time, and Convex keeps exactly one reminder row per loan per day.",
+        "width": 640,
+        "height": 280
+      },
+      "id": "00000000-0000-4000-8000-000100000101",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Security & reliability\n- Every call to Convex carries `X-LendLoop-Timestamp` + `X-LendLoop-Signature` (HMAC-SHA256 of `timestamp.body`, GET = empty body). Secret comes from `$env`, never stored here.\n- Body is serialized once and sent as that exact string.\n- Email and HTTP nodes retry 3x / 5 s; then **LendLoop - Error handler** alerts the admin and records `workflow_failed`.",
+        "width": 520,
+        "height": 280,
+        "color": 3
+      },
+      "id": "00000000-0000-4000-8000-000100000102",
+      "name": "Security & reliability",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        600,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000103",
+      "name": "Daily 08:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "00000000-0000-4000-8000-000100000104",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\n// Signs exactly the bytes that will be sent: signature = hex(HMAC-SHA256(secret, `${timestamp}.${body}`)).\nfunction sign(body) {\n  const secret = $env.LENDLOOP_WEBHOOK_SECRET;\n  if (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set');\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  return { body, timestamp, signature };\n}\n\n// GET signs an empty body. \"today\" (UTC) is fixed once per run so every reminder key\n// in this run uses the same date Convex used to exclude loans already reminded today.\nreturn [{ json: { ...sign(''), today: new Date().toISOString().slice(0, 10) } }];"
+      },
+      "id": "00000000-0000-4000-8000-000100000105",
+      "name": "Sign overdue-loans request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.CONVEX_HTTP_URL }}/overdue-loans",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000106",
+      "name": "Get overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "loans",
+        "options": {}
+      },
+      "id": "00000000-0000-4000-8000-000100000107",
+      "name": "One item per loan",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        680,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const oneLine = (s) => String(s).replace(/[\\r\\n]+/g, ' ').trim(); // no header injection via subject\nconst name = oneLine($json.borrowerFirstName);\nconst tool = oneLine($json.toolName);\nreturn {\n  json: {\n    requestId: $json.requestId,\n    to: $json.borrowerEmail,\n    subject: `Reminder: please return the ${tool}`,\n    text: `Hi ${name},\\n\\nThe ${tool} you borrowed was due back on ${$json.endDate}.\\nPlease return it to its owner as soon as you can; they will mark it as returned in LendLoop.\\n\\nThe LendLoop team`,\n  },\n};"
+      },
+      "id": "00000000-0000-4000-8000-000100000108",
+      "name": "Compose reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop <notifications@lendloop.local>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000109",
+      "name": "Send reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1120,
+        40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "smtp": {
+          "id": "LendLoopSmtp0001",
+          "name": "Mailpit SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\n\n// Signs exactly the bytes that will be sent: signature = hex(HMAC-SHA256(secret, `${timestamp}.${body}`)).\nfunction sign(body) {\n  const secret = $env.LENDLOOP_WEBHOOK_SECRET;\n  if (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set');\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  return { body, timestamp, signature };\n}\n\n// One reminder per loan per UTC day: key reminder:{requestId}:{YYYY-MM-DD}. A re-run the same day is a 200 duplicate.\nconst { requestId } = $('Compose reminder').item.json;\nconst { today } = $('Sign overdue-loans request').first().json;\nreturn {\n  json: sign(JSON.stringify({ idempotencyKey: `reminder:${requestId}:${today}`, type: 'reminder_sent', requestId })),\n};"
+      },
+      "id": "00000000-0000-4000-8000-000100000110",
+      "name": "Sign callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_HTTP_URL }}/automation-events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000111",
+      "name": "Record reminder_sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Daily 08:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Sign overdue-loans request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Sign overdue-loans request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign overdue-loans request": {
+      "main": [
+        [
+          {
+            "node": "Get overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get overdue loans": {
+      "main": [
+        [
+          {
+            "node": "One item per loan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per loan": {
+      "main": [
+        [
+          {
+            "node": "Compose reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose reminder": {
+      "main": [
+        [
+          {
+            "node": "Send reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder": {
+      "main": [
+        [
+          {
+            "node": "Sign callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign callback": {
+      "main": [
+        [
+          {
+            "node": "Record reminder_sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "LendLoopErrors01"
+  },
+  "pinData": {},
+  "tags": [],
+  "active": false
+}

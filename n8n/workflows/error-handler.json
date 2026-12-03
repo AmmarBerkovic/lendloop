@@ -1,0 +1,178 @@
+{
+  "id": "LendLoopErrors01",
+  "name": "LendLoop - Error handler",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Error handler\nSet as the error workflow of **Request notification** and **Overdue reminders**. It runs when a node there still fails after its retries.\n\n1. Email `$env.ADMIN_ALERT_EMAIL`: workflow name, failed node, error message, execution id. No payload data; email addresses in error text are redacted.\n2. Signed POST `workflow_failed` to Convex (key `failure:{executionId}`) so the failure shows up in the LendLoop admin view.\n\nThe alert email continues on error so a mail outage can't stop the Convex record (and vice versa: Convex down still emails).",
+        "width": 660,
+        "height": 260
+      },
+      "id": "00000000-0000-4000-8000-000100000201",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -380
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "00000000-0000-4000-8000-000100000202",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds a PII-free failure summary. Only metadata goes out: never the failed item's data.\nconst { execution = {}, workflow = {}, trigger } = $json;\nconst executionId = execution.id ?? null;\nconst failedNode = execution.lastNodeExecuted ?? trigger?.error?.node?.name ?? 'unknown node';\nconst rawMessage = execution.error?.message ?? trigger?.error?.message ?? 'Unknown error';\n// Error messages can echo input (an SMTP \"mailbox unavailable\" names the recipient): redact email addresses.\nconst message = String(rawMessage).replace(/[^\\s@<>\"'(),;:]+@[^\\s@<>\"'(),;:]+/g, '[email redacted]').slice(0, 300);\nconst workflowName = workflow.name ?? 'unknown workflow';\n\nreturn [{\n  json: {\n    workflowName,\n    failedNode,\n    message,\n    executionId,\n    executionUrl: execution.url ?? '',\n    // One row per failed execution; trigger-level failures have no execution id.\n    idempotencyKey: executionId ? `failure:${executionId}` : `failure:trigger:${workflow.id ?? 'unknown'}:${Date.now()}`,\n    detail: `${workflowName} / ${failedNode}: ${message}`.slice(0, 500),\n  },\n}];"
+      },
+      "id": "00000000-0000-4000-8000-000100000203",
+      "name": "Build alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop <notifications@lendloop.local>",
+        "toEmail": "={{ $env.ADMIN_ALERT_EMAIL }}",
+        "subject": "=[LendLoop] Workflow failed: {{ $json.workflowName }}",
+        "emailFormat": "text",
+        "text": "=A LendLoop automation failed after its retries.\n\nWorkflow: {{ $json.workflowName }}\nFailed node: {{ $json.failedNode }}\nError: {{ $json.message }}\nExecution id: {{ $json.executionId }}\n{{ $json.executionUrl }}\n\nOpen the execution in n8n for details.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000204",
+      "name": "Email admin",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "smtp": {
+          "id": "LendLoopSmtp0001",
+          "name": "Mailpit SMTP"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\n// Signs exactly the bytes that will be sent: signature = hex(HMAC-SHA256(secret, `${timestamp}.${body}`)).\nfunction sign(body) {\n  const secret = $env.LENDLOOP_WEBHOOK_SECRET;\n  if (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set');\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  return { body, timestamp, signature };\n}\n\nconst { idempotencyKey, detail } = $('Build alert').first().json;\nreturn [{ json: sign(JSON.stringify({ idempotencyKey, type: 'workflow_failed', detail })) }];"
+      },
+      "id": "00000000-0000-4000-8000-000100000205",
+      "name": "Sign failure record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_HTTP_URL }}/automation-events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000206",
+      "name": "Record workflow_failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build alert": {
+      "main": [
+        [
+          {
+            "node": "Email admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email admin": {
+      "main": [
+        [
+          {
+            "node": "Sign failure record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign failure record": {
+      "main": [
+        [
+          {
+            "node": "Record workflow_failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "pinData": {},
+  "tags": [],
+  "active": false
+}

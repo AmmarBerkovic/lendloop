@@ -23,6 +23,14 @@ describe("findSecrets", () => {
     },
   );
 
+  it("flags raw n8n ownership metadata (shared project holds the owner's name and email)", () => {
+    const raw = { id: "w1", nodes: [], shared: [{ project: { name: "Jane Doe <jane@example.com>" } }] };
+    const findings = findSecrets(wf([raw]));
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toContain("shared");
+    expect(findings[0]).not.toContain("jane@example.com");
+  });
+
   it("flags PEM blocks", () => {
     expect(findSecrets(wf({ note: "-----BEGIN PRIVATE KEY-----\nabc" })).length).toBeGreaterThan(0);
   });

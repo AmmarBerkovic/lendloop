@@ -17,6 +17,9 @@ services:
       # Workflows read LENDLOOP_WEBHOOK_SECRET / CONVEX_HTTP_URL / ADMIN_ALERT_EMAIL via $env,
       # which n8n blocks by default.
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Code nodes may require() only Node's crypto module (HMAC-SHA256 + timingSafeEqual for
+      # webhook signatures). Everything else stays blocked in the task-runner sandbox.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
       # Plain-http localhost: the secure-cookie flag would make the browser drop the session cookie.
       N8N_SECURE_COOKIE: "false"
       LENDLOOP_WEBHOOK_SECRET: ${LENDLOOP_WEBHOOK_SECRET:?set LENDLOOP_WEBHOOK_SECRET in .env}
@@ -27,6 +30,8 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - n8n_data:/home/node/.n8n
+      # Workflow + credential definitions from the repo, read-only, for `n8n import:*` (see README).
+      - ./n8n:/opt/lendloop/n8n:ro
     depends_on:
       mailpit:
         condition: service_healthy

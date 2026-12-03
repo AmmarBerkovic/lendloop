@@ -1,0 +1,440 @@
+{
+  "id": "LendLoopNotify01",
+  "name": "LendLoop - Request notification",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Request notification (Convex -> n8n -> email)\nConvex's outbox POSTs a minimized payload on every request event:\n`{ eventId, requestId, event, toolName, recipientEmail, recipientFirstName, startDate, endDate }`.\n\n1. Verify the HMAC signature, then validate the payload.\n2. Answer **200 right away** so Convex marks the outbox row sent and never re-sends (email is not idempotent).\n3. Skip eventIds already handled, send the email, then record `notification_sent` in Convex (key `notify:{eventId}`).\n\nEmail and HTTP nodes retry 3x / 5 s. Anything that still fails runs **LendLoop - Error handler** (admin alert + `workflow_failed` in Convex).",
+        "width": 620,
+        "height": 300
+      },
+      "id": "00000000-0000-4000-8000-000100000001",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Security checks (Verify signature)\n- `X-LendLoop-Signature` = hex HMAC-SHA256 of `timestamp + \".\" + rawBody` with `LENDLOOP_WEBHOOK_SECRET` (env, never in this JSON).\n- Checked over the **raw body bytes**, compared with `crypto.timingSafeEqual`.\n- Timestamp must be Unix seconds within **300 s** (replay window).\n- Missing secret = reject (fail closed). Any failure = generic **401**, nothing else runs.\n- Signed but malformed payload = **400**. Only allow-listed fields continue.\n- Outgoing write-backs are signed the same way.",
+        "width": 560,
+        "height": 300,
+        "color": 3
+      },
+      "id": "00000000-0000-4000-8000-000100000002",
+      "name": "Security checks",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        600,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Duplicate eventIds\nConvex can rarely re-send an event after crash recovery. **Remove Duplicates** (\"seen in previous executions\") keeps the last 10,000 eventIds in n8n's database and drops repeats, so nobody gets the same email twice. Built in, persistent across restarts, no extra storage to run.",
+        "width": 440,
+        "height": 200,
+        "color": 5
+      },
+      "id": "00000000-0000-4000-8000-000100000003",
+      "name": "Dedupe note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1180,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000004",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "6f2b1c1e-9d43-4c4e-a3a1-1e2d5a7c0b11"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Authenticates the Convex webhook before anything else happens.\n// signature = hex(HMAC-SHA256(LENDLOOP_WEBHOOK_SECRET, `${timestamp}.${rawBody}`))\nconst crypto = require('crypto');\n\nconst MAX_SKEW_SECONDS = 300;\nconst EVENTS = ['request_created', 'request_approved', 'request_declined', 'request_cancelled', 'request_returned'];\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst timestamp = String(headers['x-lendloop-timestamp'] ?? '');\nconst signature = String(headers['x-lendloop-signature'] ?? '');\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET ?? '';\n\n// Verify over the raw bytes Convex signed (Webhook \"Raw Body\" option), never over re-serialized JSON.\nconst rawBody = item.binary?.data\n  ? (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8')\n  : '';\n\nfunction signatureIsValid() {\n  if (!secret) return false; // fail closed when misconfigured\n  if (!/^\\d{10}$/.test(timestamp)) return false; // Unix seconds only\n  const skew = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));\n  if (skew > MAX_SKEW_SECONDS) return false; // stale or future: replay protection\n  if (!/^[0-9a-f]{64}$/i.test(signature)) return false;\n  const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest();\n  return crypto.timingSafeEqual(expected, Buffer.from(signature, 'hex')); // constant-time\n}\n\nif (!signatureIsValid()) return [{ json: { authorized: false } }];\n\n// Authenticated: validate the payload and keep only the allow-listed fields (data minimization).\nlet p = null;\ntry { p = JSON.parse(rawBody); } catch { p = null; }\nconst text = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;\nconst isoDate = (v) => typeof v === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(v);\nconst payloadValid =\n  p !== null && typeof p === 'object' && !Array.isArray(p) &&\n  text(p.eventId, 64) && text(p.requestId, 64) && EVENTS.includes(p.event) &&\n  text(p.toolName, 200) && text(p.recipientFirstName, 100) &&\n  text(p.recipientEmail, 254) && /^[^\\s@]+@[^\\s@]+$/.test(p.recipientEmail) &&\n  isoDate(p.startDate) && isoDate(p.endDate);\n\nif (!payloadValid) return [{ json: { authorized: true, payloadValid: false } }];\n\nconst { eventId, requestId, event, toolName, recipientEmail, recipientFirstName, startDate, endDate } = p;\nreturn [{ json: { authorized: true, payloadValid: true, eventId, requestId, event, toolName, recipientEmail, recipientFirstName, startDate, endDate } }];"
+      },
+      "id": "00000000-0000-4000-8000-000100000005",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "notes": "HMAC-SHA256 over timestamp.rawBody, 300 s window, constant-time compare, then payload allow-list.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "00000000-0000-4000-8000-000200000006",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "00000000-0000-4000-8000-000100000007",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"Unauthorized\"}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000008",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "00000000-0000-4000-8000-000200000009",
+              "leftValue": "={{ $json.payloadValid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "00000000-0000-4000-8000-000100000010",
+      "name": "Payload valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"Invalid payload\"}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000011",
+      "name": "Respond 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"accepted\"}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000012",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.eventId }}",
+        "options": {
+          "historySize": 10000
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000013",
+      "name": "Skip seen eventIds",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// One plain-text email per event. Recipients were chosen by Convex (spec 9.1):\n// created/cancelled -> tool owner, approved/declined/returned -> borrower.\nconst oneLine = (s) => String(s).replace(/[\\r\\n]+/g, ' ').trim(); // no header injection via subject\nconst { eventId, requestId, event, recipientEmail, startDate, endDate } = $json;\nconst name = oneLine($json.recipientFirstName);\nconst tool = oneLine($json.toolName);\nconst dates = `${startDate} to ${endDate}`;\n\nconst templates = {\n  request_created: [\n    `New borrow request for your ${tool}`,\n    `Someone would like to borrow your ${tool} from ${dates}.\\nOpen LendLoop to approve or decline the request.`,\n  ],\n  request_approved: [\n    `Your request for the ${tool} was approved`,\n    `Good news: your request to borrow the ${tool} (${dates}) was approved.\\nPlease arrange the pickup with the owner.`,\n  ],\n  request_declined: [\n    `Your request for the ${tool} was declined`,\n    `Sorry, your request to borrow the ${tool} (${dates}) was declined.\\nYou can browse LendLoop for another tool or other dates.`,\n  ],\n  request_cancelled: [\n    `A borrow request for your ${tool} was cancelled`,\n    `The request to borrow your ${tool} (${dates}) was cancelled by the borrower. No action is needed.`,\n  ],\n  request_returned: [\n    `Thanks for returning the ${tool}`,\n    `This confirms that the ${tool} you borrowed (${dates}) was marked as returned. Thanks for lending responsibly!`,\n  ],\n};\n\nconst [subject, message] = templates[event];\nreturn {\n  json: {\n    eventId,\n    requestId,\n    event,\n    to: recipientEmail,\n    subject,\n    text: `Hi ${name},\\n\\n${message}\\n\\nThe LendLoop team`,\n  },\n};"
+      },
+      "id": "00000000-0000-4000-8000-000100000014",
+      "name": "Compose email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop <notifications@lendloop.local>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000015",
+      "name": "Send email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        -40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "smtp": {
+          "id": "LendLoopSmtp0001",
+          "name": "Mailpit SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\n\n// Signs exactly the bytes that will be sent: signature = hex(HMAC-SHA256(secret, `${timestamp}.${body}`)).\nfunction sign(body) {\n  const secret = $env.LENDLOOP_WEBHOOK_SECRET;\n  if (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set');\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  return { body, timestamp, signature };\n}\n\n// Idempotent write-back: Convex stores one \"notification_sent\" row per eventId, retries return 200 duplicate.\nconst { eventId, requestId, event } = $('Compose email').item.json;\nreturn {\n  json: sign(JSON.stringify({ idempotencyKey: `notify:${eventId}`, type: 'notification_sent', requestId, detail: event })),\n};"
+      },
+      "id": "00000000-0000-4000-8000-000100000016",
+      "name": "Sign callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_HTTP_URL }}/automation-events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "00000000-0000-4000-8000-000100000017",
+      "name": "Record notification_sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Payload valid?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payload valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200": {
+      "main": [
+        [
+          {
+            "node": "Skip seen eventIds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip seen eventIds": {
+      "main": [
+        [
+          {
+            "node": "Compose email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose email": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email": {
+      "main": [
+        [
+          {
+            "node": "Sign callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign callback": {
+      "main": [
+        [
+          {
+            "node": "Record notification_sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "LendLoopErrors01"
+  },
+  "pinData": {},
+  "tags": [],
+  "active": false
+}

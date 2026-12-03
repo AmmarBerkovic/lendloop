@@ -16,6 +16,11 @@ const SECRET_KEY = /^(password|passwd|pwd|secret|token|apikey|api_key|authorizat
 // 64-char hex hash), which would otherwise trip the long-hex rule.
 const SAFE_KEYS = new Set(["id", "versionId", "webhookId", "instanceId"]);
 
+// A raw `n8n export:workflow` carries instance ownership metadata: "shared" holds the
+// owner's personal project, which is named after their name and email (PII).
+// scripts/export-workflows.mjs strips it; this catches a raw export committed by hand.
+const PII_KEYS = new Set(["shared"]);
+
 // Value patterns that are secrets regardless of the key they sit under.
 const VALUE_RULES = [
   { re: /-----BEGIN/, reason: "PEM block" },
@@ -59,7 +64,12 @@ function walk(node, path, key, findings) {
     for (const [k, v] of Object.entries(node)) {
       // Credential references ({ id, name }) are pointers, not secrets.
       if (k === "credentials") continue;
-      walk(v, path === "$" ? k : `${path}.${k}`, k, findings);
+      const childPath = path === "$" ? k : `${path}.${k}`;
+      if (PII_KEYS.has(k)) {
+        findings.push(`${childPath.replace(/^\$\.?/, "")}: n8n ownership metadata (owner name/email); export with scripts/export-workflows.mjs`);
+        continue;
+      }
+      walk(v, childPath, k, findings);
     }
     return;
   }
