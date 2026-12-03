@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { getCurrentUser, requireToolOwner, requireUser } from "./lib/auth";
+import { requireToolOwner, requireUser } from "./lib/auth";
 import { todayUtc } from "./lib/dates";
 import { fail } from "./lib/errors";
 import { notifyRequest } from "./outbox";
@@ -139,8 +139,7 @@ export const browse = query({
 export const mine = query({
   args: {},
   handler: async (ctx) => {
-    const me = await getCurrentUser(ctx);
-    if (!me) fail("UNAUTHENTICATED", "Please sign in.");
+    const me = await requireUser(ctx);
     const tools = await ctx.db
       .query("tools")
       .withIndex("by_owner", (q) => q.eq("ownerId", me._id))
