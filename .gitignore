@@ -45,3 +45,9 @@ next-env.d.ts
 .convex/
 .playwright-mcp/
 .superpowers/
+
+# Private working notes (kept locally, not published)
+CLAUDE.md
+AGENTS.md
+docs/superpowers/
+docs/assignment.md
