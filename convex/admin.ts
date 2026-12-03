@@ -93,7 +93,10 @@ export const failedAutomations = query({
       .query("outbox")
       .withIndex("by_status", (q) => q.eq("status", "failed"))
       .collect();
-    const events = await ctx.db.query("automationEvents").collect();
+    const events = await ctx.db
+      .query("automationEvents")
+      .withIndex("by_type", (q) => q.eq("type", "workflow_failed"))
+      .collect();
     const rows = [
       ...failed.map((o) => ({
         source: "outbox" as const,
@@ -102,9 +105,7 @@ export const failedAutomations = query({
         message: o.lastError ?? `Delivery of ${o.kind} failed after ${o.attempts} attempts`,
         at: o.failedAt ?? o._creationTime,
       })),
-      ...events
-        .filter((e) => e.type === "workflow_failed")
-        .map((e) => ({
+      ...events.map((e) => ({
           source: "workflow" as const,
           id: e._id as string,
           requestId: e.requestId,

@@ -84,5 +84,6 @@ export default defineSchema({
     detail: v.optional(v.string()),
   })
     .index("by_idempotencyKey", ["idempotencyKey"])
-    .index("by_request", ["requestId"]),
+    .index("by_request", ["requestId"])
+    .index("by_type", ["type"]),
 });
