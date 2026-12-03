@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { UserButton } from "@clerk/nextjs";
 import { Authenticated, AuthLoading, Unauthenticated, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { UserGate } from "./UserGate";
 import { Wordmark } from "../SiteHeader";
 import { cn } from "@/lib/utils";
 
@@ -71,7 +72,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             Please <Link href="/" className="underline">sign in</Link> to continue.
           </p>
         </Unauthenticated>
-        <Authenticated>{children}</Authenticated>
+        <Authenticated>
+          <UserGate>{children}</UserGate>
+        </Authenticated>
       </main>
     </div>
   );
