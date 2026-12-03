@@ -15,6 +15,15 @@ describe("users.store", () => {
     expect(rows[0]).toMatchObject({ role: "user", trustedLender: false, name: "Sam Lee" });
   });
 
+  it("lowercases the stored email", async () => {
+    const t = makeT();
+    const id = await asUser(t, { subject: "u9", email: " Sam@Example.COM " }).mutation(
+      api.users.store,
+      {},
+    );
+    expect((await t.run((ctx) => ctx.db.get(id)))?.email).toBe("sam@example.com");
+  });
+
   it("falls back to email local-part when name missing", async () => {
     const t = makeT();
     const id = await asUser(t, { subject: "u2", email: "sam@example.com" }).mutation(
@@ -74,6 +83,22 @@ describe("admin", () => {
     const id = await seedUser(t, { email: "boss@example.com" });
     await t.mutation(internal.admin.promote, { email: "boss@example.com" });
     expect((await t.run((ctx) => ctx.db.get(id)))?.role).toBe("admin");
+  });
+
+  it("promote matches email regardless of case", async () => {
+    const t = makeT();
+    const id = await seedUser(t, { email: "sam@x.com" });
+    await t.mutation(internal.admin.promote, { email: "  Sam@X.com " });
+    expect((await t.run((ctx) => ctx.db.get(id)))?.role).toBe("admin");
+  });
+
+  it("promote fails with CONFLICT when several users share the email", async () => {
+    const t = makeT();
+    const a = await seedUser(t, { email: "dup@x.com" });
+    const b = await seedUser(t, { email: "dup@x.com" });
+    await expectCode(t.mutation(internal.admin.promote, { email: "dup@x.com" }), "CONFLICT");
+    expect((await t.run((ctx) => ctx.db.get(a)))?.role).toBe("user");
+    expect((await t.run((ctx) => ctx.db.get(b)))?.role).toBe("user");
   });
 
   it("promote throws NOT_FOUND for unknown email", async () => {

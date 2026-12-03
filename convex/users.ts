@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getCurrentUser } from "./lib/auth";
 import { fail } from "./lib/errors";
+import { normalizeEmail } from "./lib/people";
 
 /**
  * Upserts the caller's users row from their verified Clerk identity. Takes no
@@ -14,7 +15,7 @@ export const store = mutation({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) fail("UNAUTHENTICATED", "Please sign in.");
-    const email = identity.email?.trim();
+    const email = identity.email ? normalizeEmail(identity.email) : "";
     if (!email) fail("INVALID", "Your account has no email address.");
     const name = identity.name?.trim() || email.split("@")[0] || email;
 

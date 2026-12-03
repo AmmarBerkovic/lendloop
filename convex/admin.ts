@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, query } from "./_generated/server";
 import { requireAdmin } from "./lib/auth";
 import { fail } from "./lib/errors";
+import { normalizeEmail } from "./lib/people";
 
 /**
  * First-admin bootstrap, run from the CLI only:
@@ -11,11 +12,13 @@ import { fail } from "./lib/errors";
 export const promote = internalMutation({
   args: { email: v.string() },
   handler: async (ctx, { email }) => {
-    const user = await ctx.db
+    const matches = await ctx.db
       .query("users")
-      .withIndex("by_email", (q) => q.eq("email", email.trim()))
-      .first();
-    if (!user) fail("NOT_FOUND", `No user with email ${email}. Sign in once first.`);
+      .withIndex("by_email", (q) => q.eq("email", normalizeEmail(email)))
+      .take(2);
+    if (matches.length === 0) fail("NOT_FOUND", `No user with email ${email}. Sign in once first.`);
+    if (matches.length > 1) fail("CONFLICT", `Multiple users share email ${email}; refusing to promote.`);
+    const user = matches[0];
     await ctx.db.patch(user._id, { role: "admin" });
   },
 });

@@ -6,3 +6,8 @@ export function firstName(user: Pick<Doc<"users">, "name" | "email">): string {
   if (first) return first;
   return user.email.split("@")[0] || "there";
 }
+
+/** Canonical email form (trimmed, lowercase) used for storage and lookups. */
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
