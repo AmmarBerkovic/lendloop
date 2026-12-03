@@ -8,7 +8,7 @@ import { useAuth } from "@clerk/nextjs";
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 if (!convexUrl) {
   throw new Error(
-    "NEXT_PUBLIC_CONVEX_URL is not set. Run `npx convex dev` (it writes it to .env.local) or copy it from .env.example.",
+    "NEXT_PUBLIC_CONVEX_URL is not set. Run `npx convex dev` (it writes it to .env.local) or copy it from .env.local.example.",
   );
 }
 
