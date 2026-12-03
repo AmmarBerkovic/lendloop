@@ -9,7 +9,8 @@ import { ToolForm } from "@/components/tools/ToolForm";
 
 type Listing = FunctionReturnType<typeof api.tools.mine>[number];
 
-const DELETE_BLOCKED = "On loan. Mark it returned from Incoming before removing it.";
+const DELETE_BLOCKED =
+  "Has an approved loan. Mark it returned from Incoming requests before removing it.";
 
 export function ListingRow({ tool }: { tool: Listing }) {
   const remove = useMutation(api.tools.remove);

@@ -183,7 +183,7 @@ export const remove = mutation({
   handler: async (ctx, { toolId }) => {
     await requireToolOwner(ctx, toolId);
     if ((await activeLoans(ctx, toolId)).length > 0) {
-      fail("CONFLICT", "This tool is on loan. Mark it returned before removing it.");
+      fail("CONFLICT", "This tool has an approved loan. Mark it returned before removing it.");
     }
     await retireTool(ctx, toolId);
   },
