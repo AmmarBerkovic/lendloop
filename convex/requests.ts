@@ -126,7 +126,7 @@ export const markReturned = mutation({
   },
 });
 
-async function toViews(
+export async function toViews(
   ctx: QueryCtx,
   requests: Doc<"borrowRequests">[],
   counterpart: "owner" | "borrower",

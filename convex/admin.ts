@@ -1,8 +1,11 @@
 import { v } from "convex/values";
-import { internalMutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { requireAdmin } from "./lib/auth";
 import { fail } from "./lib/errors";
 import { normalizeEmail } from "./lib/people";
+import { toViews } from "./requests";
+import { retireTool } from "./tools";
 
 /**
  * First-admin bootstrap, run from the CLI only:
@@ -35,5 +38,80 @@ export const listUsers = query({
       role: u.role,
       trustedLender: u.trustedLender,
     }));
+  },
+});
+
+export const setTrustedLender = mutation({
+  args: { userId: v.id("users"), trusted: v.boolean() },
+  handler: async (ctx, { userId, trusted }) => {
+    await requireAdmin(ctx);
+    const user = await ctx.db.get(userId);
+    if (!user) fail("NOT_FOUND", "User not found.");
+    await ctx.db.patch(userId, { trustedLender: trusted });
+  },
+});
+
+/** Moderation: remove any tool. Loan history stays and active loans remain returnable. */
+export const removeTool = mutation({
+  args: { toolId: v.id("tools") },
+  handler: async (ctx, { toolId }) => {
+    await requireAdmin(ctx);
+    const tool = await ctx.db.get(toolId);
+    if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
+    await retireTool(ctx, toolId);
+  },
+});
+
+/** Every loan request on the board, with party display names (never emails). */
+export const listAllLoans = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const rows = await ctx.db.query("borrowRequests").collect();
+    const views = await toViews(ctx, rows, "owner");
+    const byId = new Map<string, Doc<"borrowRequests">>(rows.map((r) => [r._id, r]));
+    const names = new Map<string, string>();
+    const nameOf = async (id: Doc<"borrowRequests">["ownerId"]) => {
+      if (!names.has(id)) names.set(id, (await ctx.db.get(id))?.name || "A neighbor");
+      return names.get(id)!;
+    };
+    const out = [];
+    for (const view of views) {
+      const r = byId.get(view._id)!;
+      out.push({ ...view, ownerName: await nameOf(r.ownerId), borrowerName: await nameOf(r.borrowerId) });
+    }
+    return out;
+  },
+});
+
+/** Failed outbox deliveries and failed n8n workflows. Never exposes outbox payloads. */
+export const failedAutomations = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const failed = await ctx.db
+      .query("outbox")
+      .withIndex("by_status", (q) => q.eq("status", "failed"))
+      .collect();
+    const events = await ctx.db.query("automationEvents").collect();
+    const rows = [
+      ...failed.map((o) => ({
+        source: "outbox" as const,
+        id: o._id as string,
+        requestId: o.requestId,
+        message: o.lastError ?? `Delivery of ${o.kind} failed after ${o.attempts} attempts`,
+        at: o._creationTime,
+      })),
+      ...events
+        .filter((e) => e.type === "workflow_failed")
+        .map((e) => ({
+          source: "workflow" as const,
+          id: e._id as string,
+          requestId: e.requestId,
+          message: e.detail ?? "Workflow failed",
+          at: e.occurredAt,
+        })),
+    ];
+    return rows.sort((a, b) => b.at - a.at);
   },
 });
