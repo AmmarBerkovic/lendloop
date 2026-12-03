@@ -51,6 +51,13 @@ describe("signing", () => {
     expect(await verify({ ...base, signature: "" })).toBe(false);
   });
 
+  test("rejects an uppercase-hex signature (the sender only emits lowercase)", async () => {
+    const signature = await sign(SECRET, TS, BODY);
+    const base = { secret: SECRET, timestamp: TS, rawBody: BODY, now: TS };
+    expect(await verify({ ...base, signature })).toBe(true);
+    expect(await verify({ ...base, signature: signature.toUpperCase() })).toBe(false);
+  });
+
   test("rejects NaN, Infinity and non-integer timestamps", async () => {
     for (const timestamp of [NaN, Infinity, TS + 0.5]) {
       const signature = await sign(SECRET, TS, BODY);

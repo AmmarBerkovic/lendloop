@@ -60,7 +60,8 @@ export async function verify(args: {
   if (!secret) return false;
   if (!Number.isSafeInteger(timestamp) || !Number.isFinite(now)) return false;
   if (Math.abs(now - timestamp) > MAX_SKEW_SECONDS) return false;
-  if (!/^[0-9a-f]{64}$/i.test(signature)) return false;
+  // Lowercase hex only: that is exactly what sign() emits.
+  if (!/^[0-9a-f]{64}$/.test(signature)) return false;
   const expected = await sign(secret, timestamp, rawBody);
-  return timingSafeEqual(expected, signature.toLowerCase());
+  return timingSafeEqual(expected, signature);
 }
