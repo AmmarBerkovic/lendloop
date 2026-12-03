@@ -6,7 +6,14 @@ import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { useAuth } from "@clerk/nextjs";
 import { useStoreUser } from "./useStoreUser";
 
-const convex = new ConvexReactClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
+const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+if (!convexUrl) {
+  throw new Error(
+    "NEXT_PUBLIC_CONVEX_URL is not set. Run `npx convex dev` (it writes it to .env.local) or copy it from .env.example.",
+  );
+}
+
+const convex = new ConvexReactClient(convexUrl);
 
 function StoreUser() {
   useStoreUser();

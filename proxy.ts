@@ -1,9 +1,13 @@
-import { clerkMiddleware } from "@clerk/nextjs/server";
+import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
-// Next.js 16 uses proxy.ts (formerly middleware.ts). Runs Clerk on every
-// non-static request so auth() / session state is available. Route protection
-// is enforced in Convex functions; this does not gate any route yet.
-export default clerkMiddleware();
+// Next.js 16 uses proxy.ts (formerly middleware.ts). Signed-out visitors to the
+// app routes are sent to Clerk's sign-in and returned afterwards. This is a UX
+// gate only: every Convex function enforces its own authorization.
+const isProtectedRoute = createRouteMatcher(["/tools(.*)", "/my(.*)", "/admin(.*)"]);
+
+export default clerkMiddleware(async (auth, req) => {
+  if (isProtectedRoute(req)) await auth.protect();
+});
 
 export const config = {
   matcher: [
