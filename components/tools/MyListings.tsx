@@ -10,15 +10,6 @@ import { PageHeader } from "@/components/PageHeader";
 import { ListingRow } from "@/components/tools/ListingRow";
 import { ToolForm } from "@/components/tools/ToolForm";
 
-function AddButton() {
-  return (
-    <Button>
-      <PlusIcon aria-hidden />
-      List a tool
-    </Button>
-  );
-}
-
 export function MyListings() {
   const tools = useQuery(api.tools.mine);
 
@@ -27,7 +18,16 @@ export function MyListings() {
       <PageHeader
         title="My listings"
         description="Tools you lend out."
-        action={<ToolForm trigger={<AddButton />} />}
+        action={
+          <ToolForm
+            trigger={
+              <Button>
+                <PlusIcon aria-hidden />
+                List a tool
+              </Button>
+            }
+          />
+        }
       />
       {tools === undefined ? (
         <ListSkeleton label="Loading your listings" />
@@ -36,7 +36,16 @@ export function MyListings() {
           icon={<WrenchIcon />}
           title="You haven't listed anything yet"
           description="Got a drill or a ladder gathering dust? List it so neighbors can borrow it."
-          action={<ToolForm trigger={<AddButton />} />}
+          action={
+            <ToolForm
+              trigger={
+                <Button>
+                  <PlusIcon aria-hidden />
+                  List a tool
+                </Button>
+              }
+            />
+          }
         />
       ) : (
         <ul className="grid gap-3">
