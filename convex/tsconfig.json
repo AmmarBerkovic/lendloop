@@ -11,6 +11,9 @@
     "jsx": "react-jsx",
     "skipLibCheck": true,
     "allowSyntheticDefaultImports": true,
+    /* Explicit: TypeScript 6 no longer loads @types/* automatically. Node types
+     * describe process.env, which Convex functions read for env vars. */
+    "types": ["node"],
 
     /* These compiler options are required by Convex */
     "target": "ESNext",
