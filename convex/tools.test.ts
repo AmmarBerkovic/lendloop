@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { addDays, todayUtc } from "./lib/dates";
-import { asUser, expectCode, makeT, seedUser, type TestConvex } from "./test/helpers.setup";
+import { asUser, expectError, makeT, seedUser, type TestConvex } from "./test/helpers.setup";
 
 const valid = {
   name: "Cordless drill",
@@ -68,19 +68,19 @@ describe("tools", () => {
 
   it("create requires sign-in", async () => {
     const { t } = await setup();
-    await expectCode(t.mutation(api.tools.create, valid), "UNAUTHENTICATED");
+    await expectError(t.mutation(api.tools.create, valid), "NOT_SIGNED_IN");
   });
 
   it("create rejects whitespace name, long description, unknown category", async () => {
     const { owner } = await setup();
-    await expectCode(owner.mutation(api.tools.create, { ...valid, name: "   " }), "INVALID");
-    await expectCode(
+    await expectError(owner.mutation(api.tools.create, { ...valid, name: "   " }), "FIELD_REQUIRED");
+    await expectError(
       owner.mutation(api.tools.create, { ...valid, description: "x".repeat(501) }),
-      "INVALID",
+      "FIELD_TOO_LONG",
     );
-    await expectCode(
+    await expectError(
       owner.mutation(api.tools.create, { ...valid, category: "Weapons" }),
-      "INVALID",
+      "UNKNOWN_CATEGORY",
     );
   });
 
@@ -101,30 +101,30 @@ describe("tools", () => {
     );
   });
 
-  it("update by non-owner is FORBIDDEN; owner can update", async () => {
+  it("update by non-owner is NOT_TOOL_OWNER; owner can update", async () => {
     const { owner, other } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);
-    await expectCode(
+    await expectError(
       other.mutation(api.tools.update, { toolId, ...valid, name: "Hijack" }),
-      "FORBIDDEN",
+      "NOT_TOOL_OWNER",
     );
     await owner.mutation(api.tools.update, { toolId, ...valid, name: "Better drill" });
     const mine = await owner.query(api.tools.mine, {});
     expect(mine[0]?.name).toBe("Better drill");
   });
 
-  it("update of a removed tool is NOT_FOUND", async () => {
+  it("update of a removed tool is TOOL_NOT_FOUND", async () => {
     const { owner } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);
     await owner.mutation(api.tools.remove, { toolId });
-    await expectCode(owner.mutation(api.tools.update, { toolId, ...valid }), "NOT_FOUND");
+    await expectError(owner.mutation(api.tools.update, { toolId, ...valid }), "TOOL_NOT_FOUND");
   });
 
   it("browse requires sign-in, filters by category, shows owner name only", async () => {
     const { t, owner, other } = await setup();
     await owner.mutation(api.tools.create, valid);
     await owner.mutation(api.tools.create, { ...valid, name: "Rake", category: "Garden" });
-    await expectCode(t.query(api.tools.browse, {}), "UNAUTHENTICATED");
+    await expectError(t.query(api.tools.browse, {}), "NOT_SIGNED_IN");
     const garden = await other.query(api.tools.browse, { category: "Garden" });
     expect(garden.map((c) => c.name)).toEqual(["Rake"]);
     expect(garden[0]).toMatchObject({ ownerName: "Olive Owner", isMine: false, available: true });
@@ -163,7 +163,7 @@ describe("tools", () => {
     );
     const row = (await owner.query(api.tools.mine, {}))[0];
     expect(row).toMatchObject({ available: true, hasActiveLoan: true });
-    await expectCode(owner.mutation(api.tools.remove, { toolId }), "CONFLICT");
+    await expectError(owner.mutation(api.tools.remove, { toolId }), "TOOL_ON_LOAN");
   });
 
   it("overdue approved loan still counts as unavailable; future or returned does not", async () => {
@@ -192,17 +192,17 @@ describe("tools", () => {
     expect((await other.query(api.tools.browse, {}))[0]?.available).toBe(true);
   });
 
-  it("remove with an active approved loan is CONFLICT", async () => {
+  it("remove with an active approved loan is TOOL_ON_LOAN", async () => {
     const { t, owner, ownerId, otherId } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);
     await seedRequest(t, toolId, ownerId, otherId, "approved", todayUtc(), addDays(todayUtc(), 2));
-    await expectCode(owner.mutation(api.tools.remove, { toolId }), "CONFLICT");
+    await expectError(owner.mutation(api.tools.remove, { toolId }), "TOOL_ON_LOAN");
   });
 
-  it("remove by non-owner is FORBIDDEN", async () => {
+  it("remove by non-owner is NOT_TOOL_OWNER", async () => {
     const { owner, other } = await setup();
     const toolId = await owner.mutation(api.tools.create, valid);
-    await expectCode(other.mutation(api.tools.remove, { toolId }), "FORBIDDEN");
+    await expectError(other.mutation(api.tools.remove, { toolId }), "NOT_TOOL_OWNER");
   });
 
   it("remove declines pending requests and hides tool from listPublic", async () => {

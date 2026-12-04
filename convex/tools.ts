@@ -31,7 +31,7 @@ type ToolInput = {
 
 function validateToolInput(input: ToolInput): ToolInput {
   if (!(CATEGORIES as readonly string[]).includes(input.category)) {
-    fail("INVALID", "Unknown category.");
+    fail("UNKNOWN_CATEGORY");
   }
   return {
     name: cleanText(input.name, { field: "Name", min: 1, max: NAME_MAX }),
@@ -182,7 +182,7 @@ export const remove = mutation({
   handler: async (ctx, { toolId }) => {
     await requireToolOwner(ctx, toolId);
     if ((await activeLoans(ctx, toolId)).length > 0) {
-      fail("CONFLICT", "This tool has an approved loan. Mark it returned before removing it.");
+      fail("TOOL_ON_LOAN");
     }
     await retireTool(ctx, toolId);
   },

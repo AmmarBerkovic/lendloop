@@ -7,16 +7,16 @@ import { normalizeEmail } from "./lib/people";
 /**
  * Upserts the caller's users row from their verified Clerk identity. Takes no
  * arguments, so a client cannot set role/trustedLender; existing rows only get
- * email/name refreshed. An identity without an email is rejected (INVALID)
+ * email/name refreshed. An identity without an email is rejected (MISSING_EMAIL)
  * because email is the key for admin promotion and notifications.
  */
 export const store = mutation({
   args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) fail("UNAUTHENTICATED", "Please sign in.");
+    if (!identity) fail("NOT_SIGNED_IN");
     const email = identity.email ? normalizeEmail(identity.email) : "";
-    if (!email) fail("INVALID", "Your account has no email address.");
+    if (!email) fail("MISSING_EMAIL");
     const name = identity.name?.trim() || email.split("@")[0] || email;
 
     const existing = await ctx.db

@@ -3,7 +3,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { addDays, todayUtc } from "./lib/dates";
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER, sign } from "./lib/signing";
-import { asUser, expectCode, makeT, seedUser } from "./test/helpers.setup";
+import { asUser, expectError, makeT, seedUser } from "./test/helpers.setup";
 
 const SECRET = "test-secret";
 
@@ -192,15 +192,15 @@ describe("POST /automation-events", () => {
 });
 
 describe("automation.activityFor", () => {
-  it("is FORBIDDEN to non-parties, allowed to parties and admin, newest first", async () => {
+  it("is NOT_REQUEST_PARTY for non-parties, allowed to parties and admin, newest first", async () => {
     const s = await setup();
     const requestId: Id<"borrowRequests"> = await s.loan("approved", yesterday());
     await s.t.run(async (ctx) => {
       await ctx.db.insert("automationEvents", { requestId, type: "notification_sent", idempotencyKey: "a", occurredAt: 1000, detail: "first" });
       await ctx.db.insert("automationEvents", { requestId, type: "reminder_sent", idempotencyKey: "b", occurredAt: 2000 });
     });
-    await expectCode(asUser(s.t, { subject: "stranger" }).query(api.automation.activityFor, { requestId }), "FORBIDDEN");
-    await expectCode(s.t.query(api.automation.activityFor, { requestId }), "UNAUTHENTICATED");
+    await expectError(asUser(s.t, { subject: "stranger" }).query(api.automation.activityFor, { requestId }), "NOT_REQUEST_PARTY");
+    await expectError(s.t.query(api.automation.activityFor, { requestId }), "NOT_SIGNED_IN");
     for (const subject of ["owner", "borrower", "admin"]) {
       const rows = await asUser(s.t, { subject }).query(api.automation.activityFor, { requestId });
       expect(rows).toEqual([

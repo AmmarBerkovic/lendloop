@@ -19,8 +19,8 @@ export const promote = internalMutation({
       .query("users")
       .withIndex("by_email", (q) => q.eq("email", normalizeEmail(email)))
       .take(2);
-    if (matches.length === 0) fail("NOT_FOUND", `No user with email ${email}. Sign in once first.`);
-    if (matches.length > 1) fail("CONFLICT", `Multiple users share email ${email}; refusing to promote.`);
+    if (matches.length === 0) fail("NO_USER_WITH_EMAIL", email);
+    if (matches.length > 1) fail("DUPLICATE_EMAIL", email);
     const user = matches[0];
     await ctx.db.patch(user._id, { role: "admin" });
   },
@@ -46,7 +46,7 @@ export const setTrustedLender = mutation({
   handler: async (ctx, { userId, trusted }) => {
     await requireAdmin(ctx);
     const user = await ctx.db.get(userId);
-    if (!user) fail("NOT_FOUND", "User not found.");
+    if (!user) fail("USER_NOT_FOUND");
     await ctx.db.patch(userId, { trustedLender: trusted });
   },
 });
@@ -60,7 +60,7 @@ export const removeTool = mutation({
   handler: async (ctx, { toolId }) => {
     await requireAdmin(ctx);
     const tool = await ctx.db.get(toolId);
-    if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
+    if (!tool || tool.removedAt !== undefined) fail("TOOL_NOT_FOUND");
     await retireTool(ctx, toolId);
   },
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { api } from "./_generated/api";
 import { addDays, todayUtc } from "./lib/dates";
-import { asUser, expectCode, makeT, seedUser } from "./test/helpers.setup";
+import { asUser, expectError, makeT, seedUser } from "./test/helpers.setup";
 
 async function setup() {
   const t = makeT();
@@ -45,7 +45,7 @@ async function seedApprovedLoan(s: Awaited<ReturnType<typeof setup>>) {
 }
 
 describe("admin authorization", () => {
-  it("every admin function rejects regular users with FORBIDDEN and signed-out with UNAUTHENTICATED", async () => {
+  it("every admin function rejects regular users with NOT_ADMIN and signed-out with NOT_SIGNED_IN", async () => {
     const s = await setup();
     const calls = [
       (c: ReturnType<typeof asUser>) => c.query(api.admin.listUsers, {}),
@@ -55,8 +55,8 @@ describe("admin authorization", () => {
       (c: ReturnType<typeof asUser>) => c.mutation(api.admin.removeTool, { toolId: s.toolId }),
     ];
     for (const call of calls) {
-      await expectCode(call(s.owner), "FORBIDDEN");
-      await expectCode(call(s.t), "UNAUTHENTICATED");
+      await expectError(call(s.owner), "NOT_ADMIN");
+      await expectError(call(s.t), "NOT_SIGNED_IN");
     }
     // Nothing changed.
     const tool = await s.t.run((ctx) => ctx.db.get(s.toolId));
@@ -75,7 +75,7 @@ describe("admin.setTrustedLender", () => {
     expect(after.find((r) => r._id === s.toolId)?.ownerTrusted).toBe(false);
   });
 
-  it("unknown user is NOT_FOUND", async () => {
+  it("unknown user is USER_NOT_FOUND", async () => {
     const s = await setup();
     const ghost = await s.t.run(async (ctx) => {
       const id = await ctx.db.insert("users", {
@@ -88,7 +88,7 @@ describe("admin.setTrustedLender", () => {
       await ctx.db.delete(id);
       return id;
     });
-    await expectCode(s.admin.mutation(api.admin.setTrustedLender, { userId: ghost, trusted: true }), "NOT_FOUND");
+    await expectError(s.admin.mutation(api.admin.setTrustedLender, { userId: ghost, trusted: true }), "USER_NOT_FOUND");
   });
 });
 
@@ -162,10 +162,10 @@ describe("admin.removeTool", () => {
     ]);
   });
 
-  it("removing an already-removed tool is NOT_FOUND", async () => {
+  it("removing an already-removed tool is TOOL_NOT_FOUND", async () => {
     const s = await setup();
     await s.admin.mutation(api.admin.removeTool, { toolId: s.toolId });
-    await expectCode(s.admin.mutation(api.admin.removeTool, { toolId: s.toolId }), "NOT_FOUND");
+    await expectError(s.admin.mutation(api.admin.removeTool, { toolId: s.toolId }), "TOOL_NOT_FOUND");
   });
 });
 

@@ -18,15 +18,15 @@ export async function getCurrentUser(ctx: QueryCtx): Promise<Doc<"users"> | null
 
 export async function requireUser(ctx: QueryCtx): Promise<Doc<"users">> {
   const identity = await ctx.auth.getUserIdentity();
-  if (!identity) fail("UNAUTHENTICATED", "Please sign in.");
+  if (!identity) fail("NOT_SIGNED_IN");
   const user = await getCurrentUser(ctx);
-  if (!user) fail("UNAUTHENTICATED", "Your account is not set up yet. Please reload.");
+  if (!user) fail("ACCOUNT_NOT_READY");
   return user;
 }
 
 export async function requireAdmin(ctx: QueryCtx): Promise<Doc<"users">> {
   const user = await requireUser(ctx);
-  if (user.role !== "admin") fail("FORBIDDEN", "Admin access required.");
+  if (user.role !== "admin") fail("NOT_ADMIN");
   return user;
 }
 
@@ -37,8 +37,8 @@ export async function requireToolOwner(
 ): Promise<{ user: Doc<"users">; tool: Doc<"tools"> }> {
   const user = await requireUser(ctx);
   const tool = await ctx.db.get(toolId);
-  if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
-  if (tool.ownerId !== user._id) fail("FORBIDDEN", "You do not own this tool.");
+  if (!tool || tool.removedAt !== undefined) fail("TOOL_NOT_FOUND");
+  if (tool.ownerId !== user._id) fail("NOT_TOOL_OWNER");
   return { user, tool };
 }
 
@@ -58,9 +58,9 @@ export async function requireRequestParty(
 }> {
   const user = await requireUser(ctx);
   const request = await ctx.db.get(requestId);
-  if (!request) fail("NOT_FOUND", "Request not found.");
+  if (!request) fail("REQUEST_NOT_FOUND");
   const isOwner = request.ownerId === user._id;
   const isBorrower = request.borrowerId === user._id;
-  if (!isOwner && !isBorrower) fail("FORBIDDEN", "You are not a party to this request.");
+  if (!isOwner && !isBorrower) fail("NOT_REQUEST_PARTY");
   return { user, request, isOwner, isBorrower };
 }

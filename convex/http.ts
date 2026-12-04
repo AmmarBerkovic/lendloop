@@ -1,10 +1,10 @@
 import { httpRouter } from "convex/server";
-import { ConvexError } from "convex/values";
 import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
 import { DETAIL_MAX, EVENT_TYPES, IDEMPOTENCY_KEY_MAX } from "./automation";
 import { todayUtc } from "./lib/dates";
+import { parseAppError } from "./lib/errors";
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER, verify } from "./lib/signing";
 
 const http = httpRouter();
@@ -86,7 +86,7 @@ async function record(ctx: ActionCtx, body: EventBody): Promise<Response> {
     return status === "created" ? json({ status: "created" }, 201) : json({ status: "duplicate" }, 200);
   } catch (e) {
     // Only validation failures (e.g. malformed requestId) map to 400; others propagate as 500.
-    if (e instanceof ConvexError && (e.data as { code?: string } | undefined)?.code === "INVALID") {
+    if (parseAppError(e)?.code === "INVALID") {
       return json({ error: "Invalid request body" }, 400);
     }
     throw e;

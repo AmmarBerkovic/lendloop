@@ -461,6 +461,13 @@ Who gets which LendLoop email:
   `failure:{executionId}`) to Convex. If the alert email fails, it still records the event.
 - **Admin visibility.** **Admin → Automation failures** lists failed outbox deliveries and
   failed workflow runs, newest first, without showing payloads.
+- **Backend errors.** Every error a Convex function raises comes from one catalog
+  (`convex/lib/errors.ts`). Each entry has a broad `code` (`UNAUTHENTICATED`, `FORBIDDEN`,
+  `NOT_FOUND`, `INVALID`, `CONFLICT`), a specific `reason` (e.g. `NOT_REQUEST_PARTY`,
+  `LOAN_OVERLAP`) and the user-facing message. `fail("LOAN_TOO_LONG", 30)` is type-checked, so
+  an unknown reason or a missing argument doesn't compile. One parser, `parseAppError`, reads
+  these errors in the UI, the HTTP endpoint and the tests. Anything else, such as a network
+  failure or a bug, shows the user a generic message instead of internal details.
 
 ## Testing
 
@@ -475,7 +482,9 @@ The tests cover authorization (admin-only functions, owner-only and party-only a
 attempts to act on other users' tools and requests, user sync never changing role or Trusted Lender), lending rules (date validation, overlaps, cancel/approve/decline/
 return transitions, soft delete), signature verification (valid, tampered, stale, future,
 malformed, missing secret), idempotent write-backs, outbox retries and recovery, the HTTP
-endpoints end to end, and the secret scanner itself. GitHub Actions runs the same four commands
+endpoints end to end, and the secret scanner itself. Failure tests assert the specific error
+`reason`, not just the broad code, so a test can't pass because the function failed for a
+different rule. GitHub Actions runs the same four commands
 on every push to `main` and on pull requests (`.github/workflows/ci.yml`).
 
 The n8n workflows and the full flow (app → Convex → n8n → Mailpit → Convex) were checked by
@@ -514,6 +523,9 @@ hand against the running stack. There is no automated end-to-end test.
   **backups** of Convex and the n8n database, and an **audit log** of admin actions.
 - **Timezone-aware due dates.** Today all dates are UTC calendar days. Store a timezone per
   user or neighborhood and send reminders in local morning hours.
+- **Translations.** Error messages are English and live in the backend catalog. To support
+  more languages, the UI would translate on the stable `reason` key (with the catalog message
+  as a fallback), so no backend change would be needed.
 - **Scale.** Several queries scan all rows of a kind (e.g. per-tool loan checks, admin lists)
   and do N+1 lookups for names. That is fine for a neighborhood, but at scale they would need
   pagination and denormalized fields.

@@ -22,7 +22,7 @@ const EVENT_FOR: Record<Status, NotificationEvent> = {
 
 /**
  * Single place where a request changes status. Enforces the allowed `from`
- * state (CONFLICT naming the current status otherwise) and stamps timestamps.
+ * state (INVALID_TRANSITION naming the current status otherwise) and stamps timestamps.
  * Also enqueues the matching notification (same transaction as the change).
  */
 async function transition(
@@ -32,7 +32,7 @@ async function transition(
   to: Status,
 ): Promise<void> {
   if (request.status !== from) {
-    fail("CONFLICT", `This request is ${request.status}, so it cannot be ${to}.`);
+    fail("INVALID_TRANSITION", request.status, to);
   }
   const now = Date.now();
   await ctx.db.patch(request._id, {
@@ -48,16 +48,16 @@ export const create = mutation({
   handler: async (ctx, { toolId, startDate, endDate }) => {
     const user = await requireUser(ctx);
     const tool = await ctx.db.get(toolId);
-    if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
-    if (tool.ownerId === user._id) fail("FORBIDDEN", "You cannot borrow your own tool.");
+    if (!tool || tool.removedAt !== undefined) fail("TOOL_NOT_FOUND");
+    if (tool.ownerId === user._id) fail("OWN_TOOL");
 
     if (!isIsoDate(startDate) || !isIsoDate(endDate)) {
-      fail("INVALID", "Dates must be valid YYYY-MM-DD dates.");
+      fail("INVALID_DATES");
     }
-    if (startDate < todayUtc()) fail("INVALID", "Start date cannot be in the past.");
-    if (endDate < startDate) fail("INVALID", "End date cannot be before the start date.");
+    if (startDate < todayUtc()) fail("START_IN_PAST");
+    if (endDate < startDate) fail("END_BEFORE_START");
     if (daysInclusive(startDate, endDate) > MAX_LOAN_DAYS) {
-      fail("INVALID", `A loan can last at most ${MAX_LOAN_DAYS} days.`);
+      fail("LOAN_TOO_LONG", MAX_LOAN_DAYS);
     }
 
     // Double-submit / duplicate guard: same borrower, same tool, overlapping live request.
@@ -72,7 +72,7 @@ export const create = mutation({
             r.borrowerId === user._id && rangesOverlap(r.startDate, r.endDate, startDate, endDate),
         )
       ) {
-        fail("CONFLICT", "You already have a request for this tool that overlaps these dates.");
+        fail("DUPLICATE_REQUEST");
       }
     }
 
@@ -95,7 +95,7 @@ export const cancel = mutation({
   args: { requestId: v.id("borrowRequests") },
   handler: async (ctx, { requestId }) => {
     const { request, isBorrower } = await requireRequestParty(ctx, requestId);
-    if (!isBorrower) fail("FORBIDDEN", "Only the borrower can cancel a request.");
+    if (!isBorrower) fail("NOT_BORROWER");
     await transition(ctx, request, "pending", "cancelled");
   },
 });
@@ -103,7 +103,7 @@ export const cancel = mutation({
 /** Owner-only guard shared by approve / decline / markReturned. */
 async function requireRequestOwner(ctx: QueryCtx, requestId: Id<"borrowRequests">) {
   const party = await requireRequestParty(ctx, requestId);
-  if (!party.isOwner) fail("FORBIDDEN", "Only the tool owner can do this.");
+  if (!party.isOwner) fail("NOT_REQUEST_OWNER");
   return party.request;
 }
 
@@ -112,18 +112,18 @@ export const approve = mutation({
   handler: async (ctx, { requestId }) => {
     const request = await requireRequestOwner(ctx, requestId);
     if (request.status !== "pending") {
-      fail("CONFLICT", `This request is ${request.status}, so it cannot be approved.`);
+      fail("INVALID_TRANSITION", request.status, "approved");
     }
     // Approving after the start date is fine (late decision); after the end date it
     // would create a loan that is overdue before the tool ever changed hands.
     if (request.endDate < todayUtc()) {
-      fail("CONFLICT", "These dates have passed. Decline the request instead.");
+      fail("DATES_PASSED");
     }
     const tool = await ctx.db.get(request.toolId);
-    if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
+    if (!tool || tool.removedAt !== undefined) fail("TOOL_NOT_FOUND");
     const loans = await activeLoans(ctx, request.toolId);
     if (loans.some((l) => rangesOverlap(l.startDate, l.endDate, request.startDate, request.endDate))) {
-      fail("CONFLICT", "These dates overlap a loan that is already approved for this tool.");
+      fail("LOAN_OVERLAP");
     }
     await transition(ctx, request, "pending", "approved");
   },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { api, internal } from "./_generated/api";
 import { firstName } from "./lib/people";
-import { asUser, expectCode, makeT, seedUser } from "./test/helpers.setup";
+import { asUser, expectError, makeT, seedUser } from "./test/helpers.setup";
 
 describe("users.store", () => {
   it("creates a user once and is idempotent", async () => {
@@ -59,8 +59,8 @@ describe("users.store", () => {
 
   it("rejects signed-out callers and identities without email", async () => {
     const t = makeT();
-    await expectCode(t.mutation(api.users.store, {}), "UNAUTHENTICATED");
-    await expectCode(asUser(t, { subject: "u4" }).mutation(api.users.store, {}), "INVALID");
+    await expectError(t.mutation(api.users.store, {}), "NOT_SIGNED_IN");
+    await expectError(asUser(t, { subject: "u4" }).mutation(api.users.store, {}), "MISSING_EMAIL");
   });
 });
 
@@ -92,30 +92,30 @@ describe("admin", () => {
     expect((await t.run((ctx) => ctx.db.get(id)))?.role).toBe("admin");
   });
 
-  it("promote fails with CONFLICT when several users share the email", async () => {
+  it("promote fails with DUPLICATE_EMAIL when several users share the email", async () => {
     const t = makeT();
     const a = await seedUser(t, { email: "dup@x.com" });
     const b = await seedUser(t, { email: "dup@x.com" });
-    await expectCode(t.mutation(internal.admin.promote, { email: "dup@x.com" }), "CONFLICT");
+    await expectError(t.mutation(internal.admin.promote, { email: "dup@x.com" }), "DUPLICATE_EMAIL");
     expect((await t.run((ctx) => ctx.db.get(a)))?.role).toBe("user");
     expect((await t.run((ctx) => ctx.db.get(b)))?.role).toBe("user");
   });
 
-  it("promote throws NOT_FOUND for unknown email", async () => {
-    await expectCode(
+  it("promote throws NO_USER_WITH_EMAIL for unknown email", async () => {
+    await expectError(
       makeT().mutation(internal.admin.promote, { email: "nobody@example.com" }),
-      "NOT_FOUND",
+      "NO_USER_WITH_EMAIL",
     );
   });
 
-  it("requireAdmin rejects regular users with FORBIDDEN", async () => {
+  it("requireAdmin rejects regular users with NOT_ADMIN", async () => {
     const t = makeT();
     await seedUser(t, { clerkId: "u6" });
-    await expectCode(asUser(t, { subject: "u6" }).query(api.admin.listUsers, {}), "FORBIDDEN");
+    await expectError(asUser(t, { subject: "u6" }).query(api.admin.listUsers, {}), "NOT_ADMIN");
   });
 
-  it("requireAdmin rejects signed-out callers with UNAUTHENTICATED", async () => {
-    await expectCode(makeT().query(api.admin.listUsers, {}), "UNAUTHENTICATED");
+  it("requireAdmin rejects signed-out callers with NOT_SIGNED_IN", async () => {
+    await expectError(makeT().query(api.admin.listUsers, {}), "NOT_SIGNED_IN");
   });
 
   it("requireAdmin lets admins list users", async () => {

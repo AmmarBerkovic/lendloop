@@ -4,7 +4,7 @@
 import { convexTest } from "convex-test";
 import schema from "../schema";
 import type { Id } from "../_generated/dataModel";
-import type { ErrorCode } from "../lib/errors";
+import { parseAppError, type ErrorReason } from "../lib/errors";
 
 // Load every Convex module (not test files) so convex-test can run functions.
 const modules = import.meta.glob(["../**/*.ts", "!../**/*.test.ts", "!../test/**"]);
@@ -54,18 +54,16 @@ export async function seedUser(
   );
 }
 
-/** Asserts a promise rejects with a ConvexError carrying the given code. */
-export async function expectCode(promise: Promise<unknown>, code: ErrorCode) {
+/** Asserts a promise rejects with the catalog error for `reason` (convex/lib/errors.ts). */
+export async function expectError(promise: Promise<unknown>, reason: ErrorReason) {
   let thrown: unknown;
   try {
     await promise;
   } catch (e) {
     thrown = e;
   }
-  const data = (thrown as { data?: { code?: string } } | undefined)?.data;
-  const actual =
-    typeof data === "string" ? (JSON.parse(data) as { code?: string }).code : data?.code;
-  if (actual !== code) {
-    throw new Error(`Expected ConvexError code ${code}, got ${actual ?? String(thrown)}`);
+  const actual = parseAppError(thrown)?.reason;
+  if (actual !== reason) {
+    throw new Error(`Expected error ${reason}, got ${actual ?? String(thrown)}`);
   }
 }

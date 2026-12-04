@@ -37,13 +37,11 @@ export function cleanText(
         .trim()
     : value.trim().replace(/\s+/g, " ");
   if (cleaned.length < opts.min) {
-    fail(
-      "INVALID",
-      opts.min <= 1 ? `${opts.field} is required.` : `${opts.field} must be at least ${opts.min} characters.`,
-    );
+    if (opts.min <= 1) fail("FIELD_REQUIRED", opts.field);
+    fail("FIELD_TOO_SHORT", opts.field, opts.min);
   }
   if (cleaned.length > opts.max) {
-    fail("INVALID", `${opts.field} must be at most ${opts.max} characters.`);
+    fail("FIELD_TOO_LONG", opts.field, opts.max);
   }
   return cleaned;
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
 import { addDays, todayUtc } from "./lib/dates";
-import { asUser, expectCode, makeT, seedUser } from "./test/helpers.setup";
+import { asUser, expectError, makeT, seedUser } from "./test/helpers.setup";
 
 async function setup() {
   const t = makeT();
@@ -37,38 +37,38 @@ describe("requests.create", () => {
 
   it("cannot request own tool", async () => {
     const s = await setup();
-    await expectCode(
+    await expectError(
       s.owner.mutation(api.requests.create, { toolId: s.toolId, startDate: today(), endDate: today() }),
-      "FORBIDDEN",
+      "OWN_TOOL",
     );
   });
 
   it("rejects a removed tool", async () => {
     const s = await setup();
     await s.t.run((ctx) => ctx.db.patch(s.toolId, { removedAt: Date.now() }));
-    await expectCode(
+    await expectError(
       s.borrower.mutation(api.requests.create, { toolId: s.toolId, startDate: today(), endDate: today() }),
-      "NOT_FOUND",
+      "TOOL_NOT_FOUND",
     );
   });
 
   it("rejects start date in the past", async () => {
     const s = await setup();
-    await expectCode(
+    await expectError(
       s.borrower.mutation(api.requests.create, {
         toolId: s.toolId,
         startDate: addDays(today(), -1),
         endDate: today(),
       }),
-      "INVALID",
+      "START_IN_PAST",
     );
   });
 
   it("rejects malformed dates", async () => {
     const s = await setup();
-    await expectCode(
+    await expectError(
       s.borrower.mutation(api.requests.create, { toolId: s.toolId, startDate: "2026-02-30", endDate: "2026-03-01" }),
-      "INVALID",
+      "INVALID_DATES",
     );
   });
 
@@ -99,31 +99,31 @@ describe("requests.create", () => {
       expect(id).toBeTruthy();
     }
     // yesterday is still rejected at 23:59
-    await expectCode(
+    await expectError(
       s.borrower.mutation(api.requests.create, {
         toolId: s.toolId,
         startDate: "2030-06-14",
         endDate: "2030-06-15",
       }),
-      "INVALID",
+      "START_IN_PAST",
     );
   });
 
   it("rejects end before start", async () => {
     const s = await setup();
     const start = addDays(today(), 5);
-    await expectCode(
+    await expectError(
       s.borrower.mutation(api.requests.create, { toolId: s.toolId, startDate: start, endDate: addDays(start, -1) }),
-      "INVALID",
+      "END_BEFORE_START",
     );
   });
 
   it("rejects 31-day loan, accepts 30-day loan", async () => {
     const s = await setup();
     const start = addDays(today(), 1);
-    await expectCode(
+    await expectError(
       s.borrower.mutation(api.requests.create, { toolId: s.toolId, startDate: start, endDate: addDays(start, 30) }),
-      "INVALID",
+      "LOAN_TOO_LONG",
     );
     const id = await s.borrower.mutation(api.requests.create, {
       toolId: s.toolId,
@@ -133,7 +133,7 @@ describe("requests.create", () => {
     expect(id).toBeTruthy();
   });
 
-  it("second overlapping request by same borrower is CONFLICT", async () => {
+  it("second overlapping request by same borrower is DUPLICATE_REQUEST", async () => {
     const s = await setup();
     const start = addDays(today(), 2);
     await s.borrower.mutation(api.requests.create, {
@@ -141,13 +141,13 @@ describe("requests.create", () => {
       startDate: start,
       endDate: addDays(start, 3),
     });
-    await expectCode(
+    await expectError(
       s.borrower.mutation(api.requests.create, {
         toolId: s.toolId,
         startDate: addDays(start, 3),
         endDate: addDays(start, 5),
       }),
-      "CONFLICT",
+      "DUPLICATE_REQUEST",
     );
     // non-overlapping range is fine
     const ok = await s.borrower.mutation(api.requests.create, {
@@ -160,9 +160,9 @@ describe("requests.create", () => {
 
   it("requires sign-in", async () => {
     const s = await setup();
-    await expectCode(
+    await expectError(
       s.t.mutation(api.requests.create, { toolId: s.toolId, startDate: today(), endDate: today() }),
-      "UNAUTHENTICATED",
+      "NOT_SIGNED_IN",
     );
   });
 });
@@ -177,13 +177,13 @@ async function pending(s: Awaited<ReturnType<typeof setup>>, offset = 1, len = 3
 }
 
 describe("requests.approve / decline", () => {
-  it("only owner can approve (borrower and stranger -> FORBIDDEN)", async () => {
+  it("only owner can approve or decline (borrower -> NOT_REQUEST_OWNER, stranger -> NOT_REQUEST_PARTY)", async () => {
     const s = await setup();
     const id = await pending(s);
-    await expectCode(s.borrower.mutation(api.requests.approve, { requestId: id }), "FORBIDDEN");
-    await expectCode(s.stranger.mutation(api.requests.approve, { requestId: id }), "FORBIDDEN");
-    await expectCode(s.borrower.mutation(api.requests.decline, { requestId: id }), "FORBIDDEN");
-    await expectCode(s.stranger.mutation(api.requests.decline, { requestId: id }), "FORBIDDEN");
+    await expectError(s.borrower.mutation(api.requests.approve, { requestId: id }), "NOT_REQUEST_OWNER");
+    await expectError(s.stranger.mutation(api.requests.approve, { requestId: id }), "NOT_REQUEST_PARTY");
+    await expectError(s.borrower.mutation(api.requests.decline, { requestId: id }), "NOT_REQUEST_OWNER");
+    await expectError(s.stranger.mutation(api.requests.decline, { requestId: id }), "NOT_REQUEST_PARTY");
     await s.owner.mutation(api.requests.approve, { requestId: id });
     const row = await s.t.run((ctx) => ctx.db.get(id));
     expect(row?.status).toBe("approved");
@@ -194,8 +194,8 @@ describe("requests.approve / decline", () => {
     const s = await setup();
     const id = await pending(s);
     await s.owner.mutation(api.requests.decline, { requestId: id });
-    await expectCode(s.owner.mutation(api.requests.decline, { requestId: id }), "CONFLICT");
-    await expectCode(s.owner.mutation(api.requests.approve, { requestId: id }), "CONFLICT");
+    await expectError(s.owner.mutation(api.requests.decline, { requestId: id }), "INVALID_TRANSITION");
+    await expectError(s.owner.mutation(api.requests.approve, { requestId: id }), "INVALID_TRANSITION");
   });
 
   it("approve conflicts with overlapping approved loan", async () => {
@@ -208,7 +208,7 @@ describe("requests.approve / decline", () => {
       endDate: addDays(today(), 7),
     });
     await s.owner.mutation(api.requests.approve, { requestId: first });
-    await expectCode(s.owner.mutation(api.requests.approve, { requestId: second }), "CONFLICT");
+    await expectError(s.owner.mutation(api.requests.approve, { requestId: second }), "LOAN_OVERLAP");
     // declining the conflicting one still works
     await s.owner.mutation(api.requests.decline, { requestId: second });
   });
@@ -239,10 +239,7 @@ describe("requests.approve / decline", () => {
         createdAt: Date.now(),
       }),
     );
-    await expect(s.owner.mutation(api.requests.approve, { requestId: id })).rejects.toThrow(
-      /dates have passed/,
-    );
-    await expectCode(s.owner.mutation(api.requests.approve, { requestId: id }), "CONFLICT");
+    await expectError(s.owner.mutation(api.requests.approve, { requestId: id }), "DATES_PASSED");
     expect((await s.t.run((ctx) => ctx.db.get(id)))?.status).toBe("pending");
     // declining it is still allowed
     await s.owner.mutation(api.requests.decline, { requestId: id });
@@ -269,7 +266,7 @@ describe("requests.approve / decline", () => {
     const s = await setup();
     const id = await pending(s);
     await s.t.run((ctx) => ctx.db.patch(s.toolId, { removedAt: Date.now() }));
-    await expectCode(s.owner.mutation(api.requests.approve, { requestId: id }), "NOT_FOUND");
+    await expectError(s.owner.mutation(api.requests.approve, { requestId: id }), "TOOL_NOT_FOUND");
   });
 });
 
@@ -277,14 +274,14 @@ describe("requests.cancel", () => {
   it("only by borrower and only while pending", async () => {
     const s = await setup();
     const id = await pending(s);
-    await expectCode(s.owner.mutation(api.requests.cancel, { requestId: id }), "FORBIDDEN");
-    await expectCode(s.stranger.mutation(api.requests.cancel, { requestId: id }), "FORBIDDEN");
+    await expectError(s.owner.mutation(api.requests.cancel, { requestId: id }), "NOT_BORROWER");
+    await expectError(s.stranger.mutation(api.requests.cancel, { requestId: id }), "NOT_REQUEST_PARTY");
     await s.borrower.mutation(api.requests.cancel, { requestId: id });
-    await expectCode(s.borrower.mutation(api.requests.cancel, { requestId: id }), "CONFLICT");
+    await expectError(s.borrower.mutation(api.requests.cancel, { requestId: id }), "INVALID_TRANSITION");
 
     const id2 = await pending(s, 10);
     await s.owner.mutation(api.requests.approve, { requestId: id2 });
-    await expectCode(s.borrower.mutation(api.requests.cancel, { requestId: id2 }), "CONFLICT");
+    await expectError(s.borrower.mutation(api.requests.cancel, { requestId: id2 }), "INVALID_TRANSITION");
   });
 
   it("cancelled request frees the borrower to request again", async () => {
@@ -299,15 +296,15 @@ describe("requests.markReturned", () => {
   it("only when approved, only by owner", async () => {
     const s = await setup();
     const id = await pending(s);
-    await expectCode(s.owner.mutation(api.requests.markReturned, { requestId: id }), "CONFLICT");
+    await expectError(s.owner.mutation(api.requests.markReturned, { requestId: id }), "INVALID_TRANSITION");
     await s.owner.mutation(api.requests.approve, { requestId: id });
-    await expectCode(s.borrower.mutation(api.requests.markReturned, { requestId: id }), "FORBIDDEN");
-    await expectCode(s.stranger.mutation(api.requests.markReturned, { requestId: id }), "FORBIDDEN");
+    await expectError(s.borrower.mutation(api.requests.markReturned, { requestId: id }), "NOT_REQUEST_OWNER");
+    await expectError(s.stranger.mutation(api.requests.markReturned, { requestId: id }), "NOT_REQUEST_PARTY");
     await s.owner.mutation(api.requests.markReturned, { requestId: id });
     const row = await s.t.run((ctx) => ctx.db.get(id));
     expect(row?.status).toBe("returned");
     expect(row?.returnedAt).toBeTypeOf("number");
-    await expectCode(s.owner.mutation(api.requests.markReturned, { requestId: id }), "CONFLICT");
+    await expectError(s.owner.mutation(api.requests.markReturned, { requestId: id }), "INVALID_TRANSITION");
   });
 });
 

@@ -61,13 +61,13 @@ export const recordEvent = internalMutation({
   },
   handler: async (ctx, args): Promise<"created" | "duplicate"> => {
     if (args.idempotencyKey.length === 0 || args.idempotencyKey.length > IDEMPOTENCY_KEY_MAX) {
-      fail("INVALID", "Invalid idempotencyKey.");
+      fail("INVALID_IDEMPOTENCY_KEY");
     }
-    if (args.detail !== undefined && args.detail.length > DETAIL_MAX) fail("INVALID", "Detail too long.");
+    if (args.detail !== undefined && args.detail.length > DETAIL_MAX) fail("DETAIL_TOO_LONG");
     let requestId = undefined;
     if (args.requestId !== undefined) {
       requestId = ctx.db.normalizeId("borrowRequests", args.requestId) ?? undefined;
-      if (!requestId) fail("INVALID", "Invalid requestId.");
+      if (!requestId) fail("INVALID_REQUEST_ID");
     }
     const existing = await ctx.db
       .query("automationEvents")
@@ -91,7 +91,7 @@ export const activityFor = query({
   handler: async (ctx, { requestId }) => {
     const user = await requireUser(ctx);
     if (user.role === "admin") {
-      if (!(await ctx.db.get(requestId))) fail("NOT_FOUND", "Request not found.");
+      if (!(await ctx.db.get(requestId))) fail("REQUEST_NOT_FOUND");
     } else {
       await requireRequestParty(ctx, requestId);
     }
